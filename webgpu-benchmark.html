@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Everse | Renderer experiment</title>
+    <style>
+      body { margin: 0; background: #17272c; color: #edf2e8; font: 14px system-ui, sans-serif; }
+      main { max-width: 1280px; margin: auto; padding: 16px; }
+      h1 { font-size: 24px; margin: 0 0 8px; }
+      p { line-height: 1.5; }
+      a { color: #c2df88; }
+      button { padding: 9px 14px; cursor: pointer; }
+      #viewport { width: 100%; aspect-ratio: 16 / 9; background: #24352e; }
+      #viewport canvas { display: block; width: 100%; height: 100%; }
+      #status { white-space: pre-line; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Renderer experiment</h1>
+      <p>Identical synthetic scene and fixed 1280 × 720 resolution. This is not the full game: its custom terrain, sky and vegetation shaders are not included.</p>
+      <p><a href="?renderer=webgl">Test WebGL</a> · <a href="?renderer=webgpu">Test WebGPU</a> · <a href="./">Return to world</a></p>
+      <button id="start" type="button" disabled>Run 10-second test</button>
+      <p id="status" role="status">Initializing renderer…</p>
+      <div id="viewport" aria-label="Renderer comparison scene"></div>
+      <p>Frame rate is affected by display refresh rate, browser throttling and other work. Submission time is CPU-side only, not GPU time. Compare on the same device with the tab visible; repeat both tests.</p>
+    </main>
+    <script type="module" src="/src/webgpu-benchmark.ts"></script>
+  </body>
+</html>

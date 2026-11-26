@@ -1,0 +1,22 @@
+services:
+  overpass:
+    image: wiktorn/overpass-api:latest
+    container_name: everse-overpass
+    environment:
+      OVERPASS_MODE: init
+      OVERPASS_META: "no"
+      OVERPASS_PLANET_URL: file:///db/rhone-alpes-latest.osm.pbf
+      OVERPASS_PLANET_PREPROCESS: >-
+        mv /db/planet.osm.bz2 /db/planet.osm.pbf &&
+        osmium extract --bbox 4.2653,44.5291,4.5153,44.7091 --strategy=complete_ways -o /db/aubenas.osm.pbf /db/planet.osm.pbf &&
+        rm /db/planet.osm.pbf &&
+        osmium cat /db/aubenas.osm.pbf -o /db/planet.osm.bz2 &&
+        rm /db/aubenas.osm.pbf
+      OVERPASS_USE_AREAS: "false"
+      OVERPASS_STOP_AFTER_INIT: "false"
+      OVERPASS_DIFF_URL: ""
+    ports:
+      - "127.0.0.1:12345:80"
+    volumes:
+      - ./data/overpass:/db
+    restart: unless-stopped

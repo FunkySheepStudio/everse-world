@@ -1,0 +1,29 @@
+:root { font-family: system-ui, sans-serif; color: #edf2e8; background: #17272c; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+#app { height: 100dvh; min-height: 480px; display: flex; flex-direction: column; }
+header, footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 4%; }
+header { min-height: 91px; }
+h1, h2 { font-family: system-ui, sans-serif; margin: 4px 0; letter-spacing: -.04em; }
+h1 { font-size: 24px; }
+.eyebrow, .location, footer { font-size: 10px; font-weight: 700; letter-spacing: .14em; }
+.eyebrow { color: #b7d77f; }
+.location { color: #a7b5af; }
+main { flex: 1; position: relative; overflow: hidden; background: #9fb6a5; }
+#viewport, #viewport canvas { display: block; width: 100%; height: 100%; }
+.overlay, .status { position: absolute; background: rgba(26, 43, 42, .92); border: 1px solid rgba(220, 237, 209, .16); border-radius: 3px; }
+.overlay { left: 4%; top: 7%; width: min(340px, 85%); padding: 25px; }
+.overlay h2 { font-size: 29px; margin: 12px 0; }
+.overlay p { color: #c1cdc2; line-height: 1.55; font-size: 14px; }
+button { border: 0; padding: 13px 18px; color: #17272c; background: #c2df88; font: 700 12px system-ui, sans-serif; cursor: pointer; }
+button:hover { background: #ddf1b3; }
+button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.controls { font-size: 11px !important; margin-bottom: 0; }
+.status { right: 4%; bottom: 6%; width: min(330px, 90%); padding: 17px 20px; }
+.status p { margin: 8px 0 0; color: #d3ddd2; font-size: 12px; line-height: 1.5; white-space: pre-line; }
+.status button { margin-top: 12px; padding: 8px 10px; }
+.reticle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; font-size: 25px; color: white; text-shadow: 0 1px 5px #17272c; }
+body.playing .overlay { display: none; }
+footer { color: #a7b5af; line-height: 1.6; min-height: 60px; }
+footer a { color: #d6e6c6; }
+@media (max-width: 700px) { header { min-height: 70px; } h1 { font-size: 20px; } .location { display: none; } footer { flex-direction: column; align-items: flex-start; gap: 5px; font-size: 9px; } .overlay { top: 4%; padding: 17px; } .overlay h2 { font-size: 23px; } }

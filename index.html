@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#17272c" />
+    <title>Everse | World prototype</title>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <div><span class="eyebrow">EVERSE / WEB PROTOTYPE</span><h1>A world in the making.</h1></div>
+        <span class="location">AUBENAS, FRANCE</span>
+      </header>
+      <main>
+        <div id="viewport" aria-label="3D world viewport"></div>
+        <div class="reticle" aria-hidden="true">+</div>
+        <section class="overlay">
+          <span class="eyebrow">FIELD NOTES / 001</span>
+          <h2>Explore the terrain</h2>
+          <p>Real elevation, OpenStreetMap buildings, and experimental imagery-guided biomes.</p>
+          <button id="enter" type="button">Enter world</button>
+          <p class="controls">W A S D / Z Q S D to walk &middot; mouse to look &middot; F to fly &middot; H shadows &middot; Esc to release</p>
+          <p class="controls">OSM buildings are generated from a seed with walls, windows, floors and stairs; your edits are saved. Aim to build: 2 wall, 3 door, 4 window, 5 floor, 6 stairs. 1 places an extra slab.</p>
+        </section>
+        <aside class="status" aria-live="polite">
+          <span class="eyebrow">WORLD STREAM</span>
+          <p id="status">Starting world...</p>
+          <p id="mode">Walk mode &middot; F to fly</p>
+          <p id="clock"></p>
+          <p id="renderer-status"></p>
+          <p id="shadow-status">Sun shadows on &middot; H to toggle</p>
+          <p id="look-status"></p>
+          <p id="build-status">Build: 1 slab &middot; 2 wall &middot; 3 door &middot; 4 window &middot; 5 floor &middot; 6 stairs</p>
+          <button id="retry" type="button" hidden>Retry failed data</button>
+        </aside>
+      </main>
+      <footer>
+        <span>EXPERIMENTAL BIOMES &middot; IMAGERY COLORS ARE A VISUAL HEURISTIC</span>
+        <span>Buildings: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> &middot; Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen sources</a> &middot; Imagery: Esri, Vantor, Earthstar Geographics, GIS User Community</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
