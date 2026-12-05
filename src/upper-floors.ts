@@ -7,11 +7,11 @@ import { edgeCollides, edgeDistance, edgeKey, proceduralWallParts, renderEdge, S
 import { bake, bakedStone, disposeTree } from './building-bake';
 import { buildingPalette } from './building-palette';
 import { buildingStyle } from './building-style';
-import type { Footprint } from './osm';
+import type { BuildingAppearance, Footprint } from './osm';
 import { createSurfaceMaterial } from './surface-material';
 import { zoneStorageKey } from './zones';
 
-export type FloorSource = { id: string; footprint: Footprint; min: number; max: number; seed: number; version: string };
+export type FloorSource = { id: string; footprint: Footprint; min: number; max: number; seed: number; version: string; appearance?: BuildingAppearance };
 type Wall = [number, string, 1 | 2 | 3];
 type Site = [string, number, number, number, number, number, Wall[], boolean];
 type Focus = Point & { y?: number };
@@ -231,6 +231,7 @@ function parapetGeometries(footprint: Footprint, y: number): THREE.BufferGeometr
 
 function renderRoof(source: FloorSource, site: Site): THREE.Group {
   const style = buildingStyle(source.seed), base = site[3] / 100 + site[4] * RISE + WALL_HEIGHT;
+  if (source.appearance?.roofShape) style.roof = source.appearance.roofShape;
   let geometry: THREE.BufferGeometry | undefined;
   if (style.roof === 'gable' || style.roof === 'pyramid') {
     const positions = pitchedRoofTriangles(source.footprint, style.roof, style.pitch, base);
@@ -249,7 +250,7 @@ function renderRoof(source: FloorSource, site: Site): THREE.Group {
     geometry = style.roof === 'flat' ? deck : mergeGeometries([deck, ...parapetGeometries(source.footprint, base)
       .map(box => { box.deleteAttribute('uv'); return box; })])!;
   }
-  const color = buildingPalette(source.seed, site[4]).roof;
+  const color = buildingPalette(source.seed, site[4], source.appearance).roof;
   const colors = new Float32Array(geometry.getAttribute('position').count * 3);
   for (let i = 0; i < colors.length; i += 3) {
     colors[i] = color.r; colors[i + 1] = color.g; colors[i + 2] = color.b;
@@ -279,7 +280,7 @@ function levelEdges(source: FloorSource, site: Site, level: number): Edge[] {
 }
 
 function renderWall(source: FloorSource, site: Site, level: number, edge: Edge, part: 1 | 2 | 3, mat?: THREE.Material): THREE.Group {
-  const group = renderEdge(edge, part, source.seed, mat);
+  const group = renderEdge(edge, part, source.seed, mat, source.appearance);
   group.userData.upper = { key: siteKey(site), level, edge: edge.key };
   return group;
 }
@@ -496,14 +497,14 @@ export class UpperFloors {
       group.name = 'upper-floors';
       if (site[4] > 0) {
         const floorMaterial = createSurfaceMaterial({
-          color: buildingPalette(source.seed).wall, side: THREE.DoubleSide, shadowSide: THREE.BackSide
+          color: buildingPalette(source.seed, 0, source.appearance).wall, side: THREE.DoubleSide, shadowSide: THREE.BackSide
         }, 'stone');
         let stairsMaterial: THREE.Material | undefined;
         for (let level = 1; level <= site[4]; level++) {
           group.add(renderFloor(source, site, level, floorMaterial));
           if (site[5] & (1 << (level - 1))) {
             stairsMaterial ??= createSurfaceMaterial({
-              color: buildingPalette(source.seed).floor, side: THREE.DoubleSide, shadowSide: THREE.BackSide
+              color: buildingPalette(source.seed, 0, source.appearance).floor, side: THREE.DoubleSide, shadowSide: THREE.BackSide
             }, 'wood');
             group.add(renderStairs(site, level, stairsMaterial));
           }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { addSurfaceShader } from './surface-material';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash } from './geo';
+import type { LandcoverKind } from './landcover';
 
 // Time of day is a fraction of a day: 0 = midnight, 0.25 = sunrise, 0.5 = noon, 0.75 = sunset.
 export const DAY_SECONDS = 720;
@@ -22,6 +23,7 @@ const KEYS: Key[] = [
   { t: 1.00, top: 0x050a1e, horizon: 0x1b2846, sun: 0xffb277, sunI: 2.0, hemiSky: 0x33447a, hemiGround: 0x1a1d30, hemiI: 0.75, cloud: 0x2c3556 }
 ];
 const MOON_COLOR = new THREE.Color(0x8aa0e6);
+const FOREST_HAZE = new THREE.Color(0xc3cfcc), SAND_HAZE = new THREE.Color(0xf1d6ae);
 
 export type Atmosphere = {
   top: THREE.Color; horizon: THREE.Color; sunColor: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color; cloud: THREE.Color;
@@ -161,6 +163,9 @@ export class Sky {
   private readonly moon = new THREE.DirectionalLight(MOON_COLOR, 0);
   private readonly hemisphere = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
   private readonly transform = new THREE.Object3D();
+  private forestHaze = 0;
+  private sandHaze = 0;
+  private lastElapsed?: number;
 
   constructor(private readonly scene: THREE.Scene, gpuSky?: (uniforms: SkyUniforms) => THREE.Material,
     gpuCloud?: () => THREE.Material & { color: THREE.Color }) {
@@ -209,19 +214,28 @@ export class Sky {
     });
   }
 
-  update(time: number, camera: THREE.Camera, elapsed: number): void {
+  update(time: number, camera: THREE.Camera, elapsed: number, landcover?: LandcoverKind): void {
     const a = atmosphereAt(time, this.state);
+    const dt = this.lastElapsed === undefined ? 0 : Math.max(0, Math.min(1, elapsed - this.lastElapsed));
+    this.lastElapsed = elapsed;
+    const blend = 1 - Math.exp(-dt / 4);
+    this.forestHaze += ((landcover === 'forest' ? 1 : 0) - this.forestHaze) * blend;
+    this.sandHaze += ((landcover === 'sand' ? 1 : 0) - this.sandHaze) * blend;
     const position = camera.position;
     this.dome.position.copy(position);
     this.uniforms.topColor.value.copy(a.top);
     this.uniforms.horizonColor.value.copy(a.horizon);
+    this.uniforms.horizonColor.value.lerp(FOREST_HAZE, this.forestHaze * 0.1 * (1 - a.night));
+    this.uniforms.horizonColor.value.lerp(SAND_HAZE, this.sandHaze * 0.12 * (1 - a.night));
     this.uniforms.sunColor.value.copy(a.sunColor);
     this.uniforms.sunDirection.value.copy(a.sunDirection);
     this.uniforms.moonDirection.value.copy(a.moonDirection);
     this.uniforms.night.value = a.night;
     this.uniforms.glow.value = smoothstep(-0.12, 0.05, a.elevation);
     const fog = this.scene.fog as THREE.Fog;
-    fog.color.copy(a.horizon);
+    fog.color.copy(this.uniforms.horizonColor.value);
+    fog.near = 160 - this.forestHaze * 35 - this.sandHaze * 15;
+    fog.far = 1000 - this.forestHaze * 180 - this.sandHaze * 60;
     this.hemisphere.color.copy(a.hemiSky);
     this.hemisphere.groundColor.copy(a.hemiGround);
     this.hemisphere.intensity = a.hemiIntensity;

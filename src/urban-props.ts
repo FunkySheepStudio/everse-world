@@ -8,7 +8,7 @@ export type UrbanPropKind = 'lamp' | 'bench' | 'bin' | 'hydrant' | 'bollard' | '
 export const URBAN_PROP_KINDS: UrbanPropKind[] = ['lamp', 'bench', 'bin', 'hydrant', 'bollard', 'planter', 'mailbox', 'crate'];
 export type UrbanProp = { x: number; y: number; z: number; kind: UrbanPropKind; variant: number; size: number; rotation: number };
 
-const VARIANTS: Record<UrbanPropKind, number> = { lamp: 1, bench: 1, bin: 1, hydrant: 1, bollard: 1, planter: 1, mailbox: 1, crate: 2 };
+const VARIANTS: Record<UrbanPropKind, number> = { lamp: 2, bench: 2, bin: 2, hydrant: 1, bollard: 1, planter: 1, mailbox: 1, crate: 2 };
 const STREET_WEIGHTS: Partial<Record<UrbanPropKind, number>> = { bench: 0.22, bin: 0.22, bollard: 0.2, hydrant: 0.1, mailbox: 0.1, planter: 0.16 };
 const FRONT_WEIGHTS: Partial<Record<UrbanPropKind, number>> = { planter: 0.3, bin: 0.25, crate: 0.2, mailbox: 0.1, bench: 0.1, bollard: 0.05 };
 // Distance along a street between two prop slots on one side.
@@ -92,14 +92,22 @@ const post = (radius: number, height: number, x: number, y: number, z: number, c
 // Props face +z.
 function propGeometry(kind: UrbanPropKind, variant: number): THREE.BufferGeometry {
   switch (kind) {
-    case 'lamp': return join([
+    case 'lamp': return variant === 0 ? join([
       post(0.1, 0.35, 0, 0, 0, 0x2a2d31, 8), post(0.05, 4.2, 0, 0, 0, METAL), box(0.07, 0.07, 0.95, 0, 4.15, 0.42, METAL), box(0.34, 0.1, 0.22, 0, 4.08, 0.9, 0xf7e9b0)
+    ]) : join([
+      post(0.13, 0.35, 0, 0, 0, METAL, 8), post(0.065, 3.4, 0, 0, 0, METAL),
+      box(0.38, 0.45, 0.38, 0, 3.55, 0, 0xe9d7a4), box(0.48, 0.08, 0.48, 0, 3.82, 0, METAL)
     ]);
-    case 'bench': return join([
+    case 'bench': return variant === 0 ? join([
       box(1.5, 0.06, 0.45, 0, 0.45, 0, WOOD), box(1.5, 0.35, 0.05, 0, 0.72, -0.22, 0x7a4e25),
       box(0.06, 0.45, 0.4, -0.65, 0.225, 0, METAL), box(0.06, 0.45, 0.4, 0.65, 0.225, 0, METAL)
+    ]) : join([
+      box(1.5, 0.09, 0.42, 0, 0.47, 0, WOOD),
+      box(0.18, 0.47, 0.35, -0.55, 0.235, 0, 0x99978c), box(0.18, 0.47, 0.35, 0.55, 0.235, 0, 0x99978c)
     ]);
-    case 'bin': return join([post(0.26, 0.9, 0, 0, 0, 0x3f5a4a, 8), post(0.28, 0.07, 0, 0.9, 0, 0x2b3830, 8)]);
+    case 'bin': return variant === 0
+      ? join([post(0.26, 0.9, 0, 0, 0, 0x3f5a4a, 8), post(0.28, 0.07, 0, 0.9, 0, 0x2b3830, 8)])
+      : join([box(0.48, 0.85, 0.48, 0, 0.425, 0, 0x515b5c), box(0.54, 0.07, 0.54, 0, 0.88, 0, 0x353c3d)]);
     case 'hydrant': return join([
       post(0.12, 0.6, 0, 0, 0, 0xc43a2b, 8), flat(new THREE.SphereGeometry(0.12, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.6, 0), 0xc43a2b),
       flat(new THREE.CylinderGeometry(0.05, 0.05, 0.4, 6).rotateZ(Math.PI / 2).translate(0, 0.38, 0), 0xa82f23)

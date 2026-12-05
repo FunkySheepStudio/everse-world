@@ -7,8 +7,10 @@ import { LinearNetwork, parseLinearFeatures, type LinearFeature, type LinearKind
 import { ProtectedLandscape, RELIEF_PROTECTION_REACH, shapeTerrain } from './landscape';
 import { carveSea } from './sea';
 import { activeZone } from './zones';
+import { parseLandcover, type Landcover } from './landcover';
+import { parseLandmarks, type Landmark } from './landmarks';
 
-export type Neighborhood = { buildings: Building[]; lines: LinearFeature[]; protectedLines: LinearFeature[]; coastlines?: Point[][] };
+export type Neighborhood = { buildings: Building[]; lines: LinearFeature[]; protectedLines: LinearFeature[]; coastlines?: Point[][]; landcover?: Landcover[]; landmarks?: Landmark[] };
 type Attribute = { array: Float32Array; itemSize: number };
 export type GeometryData = Record<string, Attribute>;
 export type PreparedNeighborhood = {
@@ -37,7 +39,10 @@ export function parseNeighborhood(text: string): Neighborhood {
     element.type === 'way' && element.tags?.natural === 'coastline' && Array.isArray(element.geometry))
     .map(element => (element.geometry as { lat: number; lon: number }[])
       .filter(point => Number.isFinite(point?.lat) && Number.isFinite(point?.lon)).map(point => toWorld(point.lat, point.lon)));
-  return { buildings: parseBuildings({ elements: buildingElements }), lines, protectedLines, coastlines };
+  const landcover = parseLandcover(data);
+  const landmarks = parseLandmarks(data);
+  return { buildings: parseBuildings({ elements: buildingElements }), lines, protectedLines, coastlines,
+    ...(landcover.length ? { landcover } : {}), ...(landmarks.length ? { landmarks } : {}) };
 }
 
 export function sampleHeight(heights: Float32Array, resolution: number, u: number, v: number): number {

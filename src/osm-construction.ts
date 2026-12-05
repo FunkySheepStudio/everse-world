@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { insideRing, terrainBreaks, type Point, type TerrainAlignment } from './geo';
 import { BUILDING_RADIUS, DETAIL_RADIUS, DETAIL_RELEASE, SLAB_HEIGHT, WALL_HEIGHT } from './building-geometry';
 import { bake, disposeTree } from './building-bake';
 import { BUILDING_GLASS_COLOR, buildingPalette } from './building-palette';
 import { buildingStyle } from './building-style';
 import { ConstructionError, type ConstructionPlan } from './construction';
-import type { Building, Footprint } from './osm';
+import type { Building, BuildingAppearance, Footprint } from './osm';
 import { createSurfaceMaterial, sharedSurfaceMaterial } from './surface-material';
 import { zoneStorageKey } from './zones';
 
@@ -211,14 +212,14 @@ function addPanel(group: THREE.Group, edge: Edge, material: THREE.Material, x: n
   return mesh;
 }
 
-export function renderEdge(edge: Edge, part: Part, seed: number, previewMaterial?: THREE.Material): THREE.Group {
+export function renderEdge(edge: Edge, part: Part, seed: number, previewMaterial?: THREE.Material, appearance?: BuildingAppearance): THREE.Group {
   const length = Math.hypot(edge.b.x - edge.a.x, edge.b.z - edge.a.z);
   const group = new THREE.Group();
   group.position.set((edge.a.x + edge.b.x) / 2, 0, (edge.a.z + edge.b.z) / 2);
   group.rotation.y = -Math.atan2(edge.b.z - edge.a.z, edge.b.x - edge.a.x);
   group.userData.osmEdge = edge;
   const height = WALL_HEIGHT;
-  const palette = buildingPalette(seed);
+  const palette = buildingPalette(seed, 0, appearance);
   const wall = previewMaterial ?? createSurfaceMaterial({ color: palette.wall, shadowSide: THREE.BackSide }, 'stone');
   if (part === 1) addPanel(group, edge, wall, 0, 0, length, height);
   else {
@@ -229,6 +230,21 @@ export function renderEdge(edge: Edge, part: Part, seed: number, previewMaterial
     if (part === 3) {
       addPanel(group, edge, wall, 0, 0, OPENING, 1);
       addPanel(group, edge, previewMaterial ?? glass, 0, 1, OPENING, top - 1, 0.04);
+      if (!previewMaterial) {
+        const frame = createSurfaceMaterial({ color: palette.trim, shadowSide: THREE.BackSide }, 'wood');
+        const parts = [-OPENING / 2 + 0.06, OPENING / 2 - 0.06].map(x =>
+          addPanel(group, edge, frame, x, 1, 0.12, top - 1, THICKNESS + 0.06));
+        parts.push(addPanel(group, edge, frame, 0, 1, OPENING, 0.1, THICKNESS + 0.06));
+        parts.push(addPanel(group, edge, frame, 0, top - 0.1, OPENING, 0.1, THICKNESS + 0.06));
+        const geometry = mergeGeometries(parts.map(mesh => mesh.geometry));
+        for (const mesh of parts) { group.remove(mesh); mesh.geometry.dispose(); mesh.dispose(); }
+        if (!geometry) { frame.dispose(); throw new Error('Could not merge window frame geometry'); }
+        const mesh = new THREE.Mesh(geometry, frame);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData.trim = true;
+        group.add(mesh);
+      }
     }
   }
   if (!previewMaterial && buildingStyle(seed).trim) {
@@ -329,7 +345,7 @@ export class OsmConstructions {
         this.warning = `Saved OSM opening is too narrow on ${edge.building}; data was retained.`;
         continue;
       }
-      holder.add(renderEdge(edge, part, state.seed));
+      holder.add(renderEdge(edge, part, state.seed, undefined, slabs[0].building.appearance));
       for (let x = Math.floor((Math.min(edge.a.x, edge.b.x) - 1) / CELL); x <= Math.floor((Math.max(edge.a.x, edge.b.x) + 1) / CELL); x++) {
         for (let z = Math.floor((Math.min(edge.a.z, edge.b.z) - 1) / CELL); z <= Math.floor((Math.max(edge.a.z, edge.b.z) + 1) / CELL); z++) {
           const key = `${x},${z}`, cell = this.wallCells.get(key) ?? [];

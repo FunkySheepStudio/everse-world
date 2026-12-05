@@ -137,8 +137,8 @@ describe('upper floors and stairs', () => {
   });
 
   it('renders each roof style on a suitable footprint and falls back to a parapet otherwise', () => {
-    const roofFor = (seed: number, footprint: FloorSource['footprint']): THREE.Mesh => {
-      const roofSource: FloorSource = { ...source, seed, footprint };
+    const roofFor = (seed: number, footprint: FloorSource['footprint'], appearance?: FloorSource['appearance']): THREE.Mesh => {
+      const roofSource: FloorSource = { ...source, seed, footprint, appearance };
       const store = storage(JSON.stringify({ version: 1, sites: [[source.id, 0, 0, 10000, 0, 0, [], true]] }));
       const scene = new THREE.Scene();
       new UpperFloors(scene, store).sync(id => id === source.id ? roofSource : undefined);
@@ -152,6 +152,9 @@ describe('upper floors and stairs', () => {
     expect(height(roofFor(seedFor('gable'), rectangle))).toBeGreaterThan(0.8);
     expect(height(roofFor(seedFor('pyramid'), rectangle))).toBeGreaterThan(0.8);
     expect(height(roofFor(seedFor('gable'), lShape))).toBeCloseTo(0.66);
+    const mapped = roofFor(seedFor('flat'), rectangle, { roofShape: 'gable', roofColor: '#123456' });
+    expect(height(mapped)).toBeGreaterThan(0.8);
+    expect(new THREE.Color().fromBufferAttribute(mapped.geometry.getAttribute('color'), 0).getHexString()).toBe('123456');
     const gable = roofFor(seedFor('gable'), rectangle);
     gable.updateMatrixWorld(true);
     const ray = new THREE.Raycaster(new THREE.Vector3(1, 130, 1), new THREE.Vector3(0, -1, 0));

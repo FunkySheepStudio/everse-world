@@ -30,6 +30,40 @@ function osmResponse(data: unknown): Response {
 }
 
 describe('streaming world', () => {
+  it('streams a mapped viewpoint as one nearby decorative landmark', async () => {
+    vi.useFakeTimers();
+    mockElevation();
+    const tile = worldToTile(0, 0), origin = tileOrigin(tile);
+    const x = origin.x + TILE_SIZE / 2, z = origin.z + TILE_SIZE / 2;
+    const location = tileToGeo(tile.x + 0.5, tile.y + 0.5);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('overpass')
+      ? osmResponse({ elements: [{ type: 'node', id: 937, tags: { tourism: 'viewpoint' }, ...location }] })
+      : { ok: true, blob: async () => new Blob() }));
+    const prepare = vi.spyOn(WorldWorker.prototype, 'prepare').mockImplementation(async input => {
+      const prepared = prepareNeighborhood(input);
+      for (const heights of prepared.heights) heights.heights.fill(20);
+      return prepared;
+    });
+    try {
+      const scene = new THREE.Scene(), world = new World(scene, () => {}, ['https://overpass-api.de/api/interpreter']);
+      world.update(x, z);
+      await vi.advanceTimersByTimeAsync(5000);
+      const markers: THREE.InstancedMesh[] = [];
+      scene.traverse(object => { if (object instanceof THREE.InstancedMesh && object.name === 'osm-viewpoints') markers.push(object); });
+      expect(markers).toHaveLength(1);
+      expect(markers[0].count).toBe(1);
+      expect(world.canWalk(x, z)).toBe(true);
+      world.update(x + 4 * TILE_SIZE, z);
+      expect(scene.getObjectByName('osm-viewpoints')).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(5000);
+      world.update(x, z);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(scene.getObjectByName('osm-viewpoints')).toBeDefined();
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
   it('discards a late neighborhood generation after moving to another tile', async () => {
     vi.useFakeTimers();
     mockElevation();

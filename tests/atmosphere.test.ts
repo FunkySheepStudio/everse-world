@@ -59,6 +59,24 @@ describe('day-night cycle', () => {
     }
   });
 
+  it('blends mapped forest and sand haze smoothly and returns to the default outside them', () => {
+    const scene = new THREE.Scene(), sky = new Sky(scene), camera = new THREE.PerspectiveCamera();
+    const fog = scene.fog as THREE.Fog;
+    sky.update(0.5, camera, 0);
+    const original = fog.color.clone();
+    sky.update(0.5, camera, 1, 'forest');
+    expect(fog.near).toBeLessThan(160);
+    expect(fog.near).toBeGreaterThan(125);
+    for (let t = 2; t <= 25; t++) sky.update(0.5, camera, t, 'forest');
+    expect(fog.far).toBeLessThan(825);
+    for (let t = 26; t <= 60; t++) sky.update(0.5, camera, t, 'sand');
+    expect(fog.near).toBeCloseTo(145, 0);
+    expect(Math.abs(fog.color.r - original.r) + Math.abs(fog.color.g - original.g) + Math.abs(fog.color.b - original.b)).toBeGreaterThan(0.001);
+    for (let t = 61; t <= 100; t++) sky.update(0.5, camera, t);
+    expect(fog.near).toBeCloseTo(160, 1);
+    expect(fog.far).toBeCloseTo(1000, 0);
+  });
+
   it('tracks a bounded sun shadow around the camera and disables it at night or on request', () => {
     const scene = new THREE.Scene(), sky = new Sky(scene), camera = new THREE.PerspectiveCamera();
     camera.position.set(1500, 200, -800);

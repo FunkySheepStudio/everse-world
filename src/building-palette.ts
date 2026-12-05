@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hash } from './geo';
+import type { BuildingAppearance } from './osm';
 
 export const BUILDING_GLASS_COLOR = 0x6da6b1;
 
@@ -31,9 +32,9 @@ function pick(families: Family[], family: number, tone: number, vividness: numbe
   return new THREE.Color().setHSL(hue + tone * spread, saturation * (0.8 + vividness * 0.4), lightness + tone * range);
 }
 
-export function buildingPalette(seed: number, level = 0): BuildingPalette {
+export function buildingPalette(seed: number, level = 0, appearance?: BuildingAppearance): BuildingPalette {
   const tone = hash(0, 0, seed), roofTone = hash(seed, level, 7403);
-  const wall = pick(WALLS, hash(1, 0, seed), tone, hash(8, 0, seed));
+  const wall = appearance?.wallColor ? new THREE.Color(appearance.wallColor) : pick(WALLS, hash(1, 0, seed), tone, hash(8, 0, seed));
   const hsl = { h: 0, s: 0, l: 0 };
   wall.getHSL(hsl);
   // Trim contrasts with the wall: dark on light facades, light on dark ones.
@@ -42,6 +43,6 @@ export function buildingPalette(seed: number, level = 0): BuildingPalette {
     wall,
     trim: new THREE.Color().setHSL(hsl.h, Math.min(0.3, hsl.s), trimLightness),
     floor: new THREE.Color().setHSL(hsl.h, hsl.s * 0.8, Math.min(0.85, hsl.l + 0.04)),
-    roof: pick(ROOFS, hash(2, 0, seed), roofTone, hash(9, 0, seed))
+    roof: appearance?.roofColor ? new THREE.Color(appearance.roofColor) : pick(ROOFS, hash(2, 0, seed), roofTone, hash(9, 0, seed))
   };
 }

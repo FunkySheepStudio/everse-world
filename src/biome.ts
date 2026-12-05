@@ -62,7 +62,8 @@ export class BiomeSimulation {
     removeEntity(this.ecs, id);
   }
 
-  generate(id: number, imagery: Imagery, ground: (x: number, z: number) => number, blocked: (x: number, z: number, radius: number) => boolean): Plant[] {
+  generate(id: number, imagery: Imagery, ground: (x: number, z: number) => number, blocked: (x: number, z: number, radius: number) => boolean,
+    densityAt: (x: number, z: number, density: number) => number = (_x, _z, density) => density): Plant[] {
     if (!this.owners.has(id)) throw new Error('Cannot generate an unloaded biome tile');
     this.clearPlants(id);
     const tile = { x: this.tile.x[id], y: this.tile.y[id] };
@@ -73,12 +74,12 @@ export class BiomeSimulation {
       const u = (i % grid + random(1)) / grid;
       const v = (Math.floor(i / grid) + random(2)) / grid;
       const { biome, treeDensity } = biomeProfileAt(imagery, u, v, tile, this.seed);
-      if (random(3) >= treeDensity) continue;
+      const x = origin.x + u * TILE_SIZE, z = origin.z + v * TILE_SIZE;
+      if (random(3) >= densityAt(x, z, treeDensity)) continue;
       const giant = biome !== 1 && random(4) < (biome === 2 ? 0.22 : 0.12);
       const height = giant ? 52 + random(5) * 28 : biome === 1 ? 5 + random(5) * 9 : 14 + random(5) * 24;
       const radius = height * (biome === 1 ? 0.11 : 0.2) * (0.8 + random(8) * 0.4);
       const aspect = 0.75 + random(9) * 0.5;
-      const x = origin.x + u * TILE_SIZE, z = origin.z + v * TILE_SIZE;
       if (blocked(x, z, radius * Math.max(1, aspect))) continue;
       const y = ground(x, z);
       if (!Number.isFinite(y)) throw new Error('Missing elevation for biome vegetation');

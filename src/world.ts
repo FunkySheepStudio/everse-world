@@ -24,6 +24,8 @@ import { WorldWorker } from './world-worker-client';
 import { sharedSurfaceMaterial } from './surface-material';
 import { SEA_LEVEL, seaSurface, underwater, WADING_DEPTH } from './sea';
 import { activeZone } from './zones';
+import { LandcoverIndex, type LandcoverKind } from './landcover';
+import { renderViewpoints } from './landmarks';
 
 type State = 'loading' | 'ready' | 'error';
 type TileData = {
@@ -69,6 +71,7 @@ const rgb = (hex: number): [number, number, number] => { const c = new THREE.Col
 const GRASS = ([0x72ae3c, 0xdcae72, 0xb89cb2, 0xbda354, 0x769b80] satisfies BiomeValues<number>).map(rgb);
 const DRY_EARTH = ([0xd2a566, 0xd08e58, 0xc9a28e, 0xc18a58, 0x9b9f82] satisfies BiomeValues<number>).map(rgb);
 const SAND = rgb(0xdac89a);
+const COVER_COLORS = { rock: rgb(0x9d9587), farmland: rgb(0xb39b6d), grass: rgb(0x82a85c) };
 const SEABED = rgb(0x1d5663);
 const waterMaterial = new THREE.MeshStandardMaterial({ color: 0x2a8fb4, transparent: true, opacity: 0.62, roughness: 0.12, metalness: 0, depthWrite: false });
 // Opaque stand-in for the sea beyond the loaded tiles, close to the colour of deep water seen through the surface above.
@@ -100,6 +103,7 @@ export class World {
   private buildingError = '';
   private pendingBuildings?: Neighborhood;
   private activeNeighborhood?: Neighborhood;
+  private landcover?: LandcoverIndex;
   private preparingRequest?: number;
   private cache = new Map<string, { data: Neighborhood; expires: number }>();
   private readonly elevationCache = new Map<string, Promise<Float32Array>>();
@@ -233,7 +237,10 @@ export class World {
     const southEast = tileToGeo(center.x + 2 + margin, center.y + 2 + margin);
     const bbox = [southEast.lat, northWest.lon, northWest.lat, southEast.lon].join(',');
     const coastline = activeZone.maritime ? `;way["natural"="coastline"](${bbox})` : '';
-    return `[out:json][timeout:25];(way["building"]["building"!="no"](${bbox});relation["building"]["building"!="no"](${bbox});way["highway"](${bbox});way["waterway"](${bbox})${coastline};);out geom;`;
+    const covers = ['["landuse"~"^(forest|grass|meadow|farmland|orchard|vineyard)$"]',
+      '["natural"~"^(wood|grassland|beach|sand|bare_rock|scree|shingle)$"]', '["leisure"="park"]'];
+    const landcover = covers.map(filter => `;way${filter}(${bbox});relation${filter}["type"="multipolygon"](${bbox})`).join('');
+    return `[out:json][timeout:25];(way["building"]["building"!="no"](${bbox});relation["building"]["building"!="no"](${bbox});way["highway"](${bbox});way["waterway"](${bbox});node["natural"="tree"](${bbox});node["tourism"="viewpoint"](${bbox})${coastline}${landcover};);out geom;`;
   }
 
   private cacheNeighborhood(key: string, data: Neighborhood): void {
@@ -347,7 +354,7 @@ export class World {
         const neighborhood = await this.worker.parse(text);
         // The local database only covers the zones it was imported with; an empty answer there is not authoritative.
         if (endpoint.startsWith('/') && this.endpoints.length > 1 && !neighborhood.buildings.length &&
-            !neighborhood.lines.length && !neighborhood.coastlines?.length) {
+            !neighborhood.lines.length && !neighborhood.coastlines?.length && !neighborhood.landcover?.length && !neighborhood.landmarks?.length) {
           emptyLocal = neighborhood;
           errors.push('local Overpass proxy: no data for this area');
           break;
@@ -402,7 +409,7 @@ export class World {
       if (merged) {
         const colors = new Float32Array(merged.getAttribute('position').count * 3);
         for (const { start, end, slab } of slabRanges) {
-          const color = buildingPalette(this.osmConstructions.seed(slab.building.id)).wall;
+          const color = buildingPalette(this.osmConstructions.seed(slab.building.id), 0, slab.building.appearance).wall;
           for (let vertex = start * 3; vertex < end * 3; vertex++) {
             const offset = vertex * 3;
             colors[offset] = color.r; colors[offset + 1] = color.g; colors[offset + 2] = color.b;
@@ -447,6 +454,8 @@ export class World {
       this.linearNetwork = network;
       this.buildingIndex = buildingIndex;
       this.activeNeighborhood = neighborhood;
+      this.landcover = new LandcoverIndex(neighborhood.landcover ?? [], { minX: min.x, maxX: max.x, minZ: min.z, maxZ: max.z });
+      for (const tile of this.tiles.values()) this.colorTerrain(tile);
       for (const tile of this.tiles.values()) this.createLandscape(tile, protectedArea);
       this.pendingBuildings = undefined;
       this.buildingState = 'ready';
@@ -526,6 +535,9 @@ export class World {
         return (ground + (rock - ground) * rocky) * brightness + tint;
       };
       const channels = [channel('r', 0), channel('g', 1), channel('b', 2)];
+      const cover = this.landcover?.at(wx, wz);
+      const coverColor = cover === 'sand' ? SAND : cover && cover !== 'forest' ? COVER_COLORS[cover] : undefined;
+      if (coverColor) for (let k = 0; k < 3; k++) channels[k] += (coverColor[k] - channels[k]) * (1 - rocky) * 0.8;
       let waterWeight = 0;
       if (activeZone.maritime) {
         // Sand turns into deeper blue-green with depth so the water reads as shallow near the coast and deep offshore.
@@ -537,7 +549,8 @@ export class World {
       }
       color.setXYZ(index, channels[0], channels[1], channels[2]);
       // The shader only paints dirt patches and grass detail where the ground is not rock; deserts keep fewer patches.
-      grassWeight.setX(index, (1 - rocky) * (1 - gravel) * (biome === 1 ? 0.5 : 1) * (1 - waterWeight));
+      grassWeight.setX(index, (1 - rocky) * (1 - gravel) * (biome === 1 ? 0.5 : 1) * (1 - waterWeight) *
+        (cover === 'sand' || cover === 'rock' || cover === 'farmland' ? 0 : 1));
     }
     color.needsUpdate = true;
     grassWeight.needsUpdate = true;
@@ -712,7 +725,9 @@ export class World {
 
   private blocksNature(x: number, z: number): boolean {
     if (!this.buildingIndex) throw new Error('Missing building collision index');
-    return !!this.linearNetwork?.blocksVegetation(x, z) || this.buildingIndex.collides({ x, z }, 3) || this.nearCave(x, z, 3) || this.underwater(x, z);
+    const cover = this.landcover?.at(x, z);
+    return cover === 'sand' || cover === 'rock' || cover === 'farmland' ||
+      !!this.linearNetwork?.blocksVegetation(x, z) || this.buildingIndex.collides({ x, z }, 3) || this.nearCave(x, z, 3) || this.underwater(x, z);
   }
 
   private urbanProps(tile: Tile, cellX: number, cellZ: number, ground: (x: number, z: number) => number): UrbanProp[] {
@@ -728,10 +743,16 @@ export class World {
 
   private blocksGrass(x: number, z: number): boolean {
     if (!this.buildingIndex) return true;
+    const cover = this.landcover?.at(x, z);
+    if (cover === 'sand' || cover === 'rock' || cover === 'farmland') return true;
     if (this.linearNetwork?.blocksVegetation(x, z) || this.buildingIndex.collides({ x, z }, 1) || this.underwater(x, z)) return true;
     const data = this.tiles.get(tileKey(worldToTile(x, z)));
     if (data?.cave && this.insideBounds(x, z, caveBounds(data.cave, 1))) return true;
     return !!data?.rockFootprints?.some(rock => Math.hypot(rock.x - x, rock.z - z) < rock.radius * 0.9);
+  }
+
+  landcoverAt(x: number, z: number): LandcoverKind | undefined {
+    return this.landcover?.at(x, z);
   }
 
   private grassSample(x: number, z: number): GrassSample | undefined {
@@ -842,8 +863,24 @@ export class World {
           (px, pz) => sample(heights, (px - tileStart.x) / TILE_SIZE, (pz - tileStart.z) / TILE_SIZE),
           (px, pz) => this.blocksNature(px, pz));
         const group = renderNature(items);
-        group.add(...renderUrbanProps(this.urbanProps(owner, x - owner.x * NATURE_CELLS, z - owner.y * NATURE_CELLS,
-          (px, pz) => sample(heights, (px - tileStart.x) / TILE_SIZE, (pz - tileStart.z) / TILE_SIZE))));
+        const urbanProps = renderUrbanProps(this.urbanProps(owner, x - owner.x * NATURE_CELLS, z - owner.y * NATURE_CELLS,
+          (px, pz) => sample(heights, (px - tileStart.x) / TILE_SIZE, (pz - tileStart.z) / TILE_SIZE)));
+        if (urbanProps.length) group.add(...urbanProps);
+        const bounds = natureCellBounds(owner, x - owner.x * NATURE_CELLS, z - owner.y * NATURE_CELLS);
+        const viewpoints = (this.activeNeighborhood?.landmarks ?? []).filter(point => point.kind === 'viewpoint' &&
+          point.x >= bounds.minX && point.x < bounds.maxX && point.z >= bounds.minZ && point.z < bounds.maxZ)
+          .flatMap(point => {
+            const rotation = hash(point.id, 0, 7051) * Math.PI * 2;
+            const bx = point.x + Math.cos(rotation) * 1.5, bz = point.z - Math.sin(rotation) * 1.5;
+            if (worldToTile(bx, bz).x !== owner.x || worldToTile(bx, bz).y !== owner.y ||
+                this.blocksNature(point.x, point.z) || this.blocksNature(bx, bz) ||
+                this.blocksGrass(point.x, point.z) || this.blocksGrass(bx, bz)) return [];
+            const y = sample(heights, (point.x - tileStart.x) / TILE_SIZE, (point.z - tileStart.z) / TILE_SIZE);
+            const benchY = sample(heights, (bx - tileStart.x) / TILE_SIZE, (bz - tileStart.z) / TILE_SIZE);
+            return Math.abs(y - benchY) <= 0.5 ? [{ x: point.x, z: point.z, y, rotation }] : [];
+          });
+        const marker = renderViewpoints(viewpoints);
+        if (marker) group.add(marker);
         this.removeNature(key);
         this.staleDetails.delete(`nature:${key}`);
         this.details.set(key, group);
@@ -934,6 +971,7 @@ export class World {
       id: `osm:${range.slab.building.id}`, footprint: range.slab.footprint,
       min: elevation, max: elevation,
       seed: this.osmConstructions.seed(range.slab.building.id),
+      appearance: range.slab.building.appearance,
       version: this.buildingMesh?.uuid ?? ''
     };
   }

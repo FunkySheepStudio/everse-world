@@ -443,7 +443,7 @@ function animate(): void {
     clockLabel.dataset.time = label;
     clockLabel.textContent = `Time ${label} · T to skip an hour`;
   }
-  sky.update(timeOfDay, camera, clock.elapsedTime);
+  sky.update(timeOfDay, camera, clock.elapsedTime, world.inCave() ? undefined : world.landcoverAt(camera.position.x, camera.position.z));
   windTime.value = clock.elapsedTime;
   if (benchmark?.running) benchmark.mark('sky', performance.now());
   constructions?.sync(camera.position.x, camera.position.z, (x, z) => world.canFly(x, z));

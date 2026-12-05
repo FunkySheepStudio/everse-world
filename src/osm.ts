@@ -5,7 +5,8 @@ type Coord = { lat: number; lon: number };
 type Member = { type: string; ref: number; role: string; geometry?: Coord[] };
 type Element = { type: string; id: number; tags?: Record<string, string>; geometry?: Coord[]; members?: Member[] };
 export type Footprint = { outer: Point[]; holes: Point[][] };
-export type Building = { id: string; footprints: Footprint[]; height: number };
+export type BuildingAppearance = { wallColor?: string; roofColor?: string; roofShape?: 'flat' | 'gable' | 'pyramid' };
+export type Building = { id: string; footprints: Footprint[]; height: number; appearance?: BuildingAppearance };
 
 export class BuildingIndex {
   private readonly cells = new Map<string, Footprint[]>();
@@ -86,6 +87,16 @@ function height(tags: Record<string, string> | undefined): number {
     : Number.isFinite(levels) && levels > 0 ? Math.min(levels * 3, 150) : 9;
 }
 
+function appearance(tags: Record<string, string> | undefined): BuildingAppearance | undefined {
+  const color = (value: string | undefined) => value && /^#[\da-f]{6}$/i.test(value.trim()) ? value.trim() : undefined;
+  const materials: Record<string, string> = { brick: '#a65c4a', stone: '#b2a693', wood: '#8b694d', concrete: '#aaa9a1' };
+  const wallColor = color(tags?.['building:colour']) ?? materials[tags?.['building:material'] ?? ''];
+  const roofColor = color(tags?.['roof:colour']);
+  const shape = tags?.['roof:shape'];
+  const roofShape = shape === 'flat' ? 'flat' : shape === 'gabled' ? 'gable' : shape === 'pyramidal' ? 'pyramid' : undefined;
+  return wallColor || roofColor || roofShape ? { wallColor, roofColor, roofShape } : undefined;
+}
+
 function area(points: Point[]): number {
   return Math.abs(points.reduce((sum, p, i) => {
     const next = points[(i + 1) % points.length];
@@ -124,7 +135,8 @@ export function parseBuildings(data: unknown): Building[] {
       if (!containers.length) throw new Error(`Unassigned courtyard in building relation ${element.id}`);
       containers[0].holes.push(hole);
     }
-    result.push({ id, footprints, height: height(element.tags) });
+    const style = appearance(element.tags);
+    result.push({ id, footprints, height: height(element.tags), ...(style ? { appearance: style } : {}) });
   }
   for (const element of elements) {
     if (element.type !== 'way' || memberIds.has(element.id)) continue;
@@ -136,7 +148,8 @@ export function parseBuildings(data: unknown): Building[] {
       throw new Error(`Unclosed building way ${element.id}`);
     }
     const footprints = rings([element.geometry]).map(outer => ({ outer, holes: [] }));
-    result.push({ id, footprints, height: height(element.tags) });
+    const style = appearance(element.tags);
+    result.push({ id, footprints, height: height(element.tags), ...(style ? { appearance: style } : {}) });
   }
   return result;
 }

@@ -60,4 +60,18 @@ describe('urban props', () => {
       mesh.dispose();
     }
   });
+
+  it('renders distinct seeded silhouettes for common street furniture', () => {
+    for (const kind of ['lamp', 'bench', 'bin'] as const) {
+      const meshes = renderUrbanProps([0, 1].map(variant => ({ x: 0, y: 0, z: 0, kind, variant, size: 1, rotation: 0 })));
+      expect(meshes).toHaveLength(2);
+      expect(meshes[0].geometry).not.toBe(meshes[1].geometry);
+      meshes.forEach(mesh => mesh.dispose());
+    }
+    const { env } = town();
+    const variants = new Set(Array.from({ length: 10 }, (_, seed) =>
+      generateUrbanProps(tile, 3, 4, env, () => 0, () => false, seed)
+        .filter(prop => prop.kind === 'lamp').map(prop => prop.variant)).flat());
+    expect(variants).toEqual(new Set([0, 1]));
+  });
 });

@@ -112,6 +112,18 @@ describe('OSM construction', () => {
     expect((firstWall.material as THREE.MeshLambertMaterial).color).toEqual(palette.wall);
   });
 
+  it('renders mapped colors and window frames without changing preview geometry', () => {
+    const edge = {
+      building: building.id, key: edgeKey({ x: 0, z: 0 }, { x: 10, z: 0 }),
+      a: { x: 0, z: 0 }, b: { x: 10, z: 0 }, grid
+    };
+    const wall = renderEdge(edge, 3, 42, undefined, { wallColor: '#abcdef' });
+    expect(((wall.children[0] as THREE.Mesh).material as THREE.MeshLambertMaterial).color.getHexString()).toBe('abcdef');
+    expect(wall.children.some(child => child.userData.trim)).toBe(true);
+    const preview = renderEdge(edge, 3, 42, new THREE.MeshBasicMaterial());
+    expect(preview.children.some(child => child.userData.trim)).toBe(false);
+  });
+
   it('never places an automatic door in a wall adjoining another building', () => {
     const store = storage();
     store.setItem('everse.osm-constructions.v1', JSON.stringify({
@@ -147,8 +159,8 @@ describe('OSM construction', () => {
     expect(osm.collides(5, 0)).toBe(true);
     expect(osm.group.children).toHaveLength(8);
     expect(JSON.parse(store.getItem('everse.osm-constructions.v1')!).buildings[0][2]).toHaveLength(1);
-    expect(osm.group.children.some(child => child.children.length === 5)).toBe(true);
-    expect(osm.group.children.some(child => child.children.length === 3)).toBe(true);
+    expect(osm.group.children.some(child => child.children.filter(piece => !piece.userData.trim).length === 5)).toBe(true);
+    expect(osm.group.children.some(child => child.children.filter(piece => !piece.userData.trim).length === 3)).toBe(true);
     const wallTop = new THREE.Box3().setFromObject(osm.group.children[0]).max.y;
     expect(wallTop - (osm.floor(1, 1)! + 3.8 - 0.12)).toBeGreaterThanOrEqual(0);
     expect(wallTop - (osm.floor(1, 1)! + 3.8 - 0.12)).toBeLessThan(0.02);

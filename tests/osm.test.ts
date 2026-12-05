@@ -37,6 +37,17 @@ describe('OSM building footprints', () => {
     expect(() => parseBuildings({ elements: [], remark: 'runtime error: timed out' })).toThrow('timed out');
   });
 
+  it('retains valid mapped building and roof colors without accepting arbitrary color strings', () => {
+    const buildings = parseBuildings({ elements: [
+      { type: 'way', id: 1, tags: { building: 'yes', 'building:colour': '#A1b2C3', 'roof:colour': '#995533', 'roof:shape': 'gabled' }, geometry: [a, b, c, d, a] },
+      { type: 'way', id: 2, tags: { building: 'yes', 'building:colour': 'not-a-color' }, geometry: [a, b, c, d, a] },
+      { type: 'way', id: 3, tags: { building: 'yes', 'building:material': 'brick' }, geometry: [a, b, c, d, a] }
+    ] });
+    expect(buildings[0].appearance).toEqual({ wallColor: '#A1b2C3', roofColor: '#995533', roofShape: 'gable' });
+    expect(buildings[1].appearance).toBeUndefined();
+    expect(buildings[2].appearance?.wallColor).toBe('#a65c4a');
+  });
+
   it('indexes exact footprint collisions including courtyards, cell edges and clipped large buildings', () => {
     const ring = (minX: number, minZ: number, maxX: number, maxZ: number) => [
       { x: minX, z: minZ }, { x: maxX, z: minZ }, { x: maxX, z: maxZ }, { x: minX, z: maxZ }
