@@ -14,7 +14,7 @@ export type UrbanEnvironment = {
 const DENSITY_CELL = 32;
 
 // Count of buildings in the 3×3 block of density cells around a point: about the same as "buildings within ~50 m".
-function densityMap(buildings: UrbanEnvironment['buildings']): (x: number, z: number) => number {
+export function densityMap(buildings: UrbanEnvironment['buildings']): (x: number, z: number) => number {
   const counts = new Map<string, number>();
   for (const box of buildings) {
     const key = `${Math.floor((box.minX + box.maxX) / 2 / DENSITY_CELL)},${Math.floor((box.minZ + box.maxZ) / 2 / DENSITY_CELL)}`;

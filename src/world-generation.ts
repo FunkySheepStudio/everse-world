@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { tileKey, tileOrigin, TILE_SIZE, worldToTile, type Tile } from './geo';
+import { tileKey, tileOrigin, TILE_SIZE, toWorld, worldToTile, type Point, type Tile } from './geo';
 import { terrainSlabGeometry } from './building-geometry';
 import { parseBuildings, type Building } from './osm';
 import { LinearNetwork, parseLinearFeatures, type LinearFeature, type LinearKind } from './linear-features';
 import { ProtectedLandscape, RELIEF_PROTECTION_REACH, shapeTerrain } from './landscape';
+import { carveSea } from './sea';
+import { activeZone } from './zones';
 
-export type Neighborhood = { buildings: Building[]; lines: LinearFeature[]; protectedLines: LinearFeature[] };
+export type Neighborhood = { buildings: Building[]; lines: LinearFeature[]; protectedLines: LinearFeature[]; coastlines?: Point[][] };
 type Attribute = { array: Float32Array; itemSize: number };
 export type GeometryData = Record<string, Attribute>;
 export type PreparedNeighborhood = {
@@ -31,7 +33,11 @@ export function parseNeighborhood(text: string): Neighborhood {
   }
   const buildingElements = data.elements.filter(element =>
     typeof element === 'object' && element !== null && element.tags?.building && element.tags.building !== 'no');
-  return { buildings: parseBuildings({ elements: buildingElements }), lines, protectedLines };
+  const coastlines = data.elements.filter(element => typeof element === 'object' && element !== null &&
+    element.type === 'way' && element.tags?.natural === 'coastline' && Array.isArray(element.geometry))
+    .map(element => (element.geometry as { lat: number; lon: number }[])
+      .filter(point => Number.isFinite(point?.lat) && Number.isFinite(point?.lon)).map(point => toWorld(point.lat, point.lon)));
+  return { buildings: parseBuildings({ elements: buildingElements }), lines, protectedLines, coastlines };
 }
 
 export function sampleHeight(heights: Float32Array, resolution: number, u: number, v: number): number {
@@ -70,7 +76,12 @@ export function prepareNeighborhood(input: PreparationInput): PreparedNeighborho
   const padding = (RELIEF_PROTECTION_REACH + TILE_SIZE / resolution * 1.01) * Math.SQRT2;
   const protectedArea = new ProtectedLandscape(neighborhood.buildings, neighborhood.protectedLines,
     { minX: min.x - padding, maxX: max.x + padding, minZ: min.z - padding, maxZ: max.z + padding });
-  const heights = input.tiles.map(({ tile, heights }) => ({ tile, heights: shapeTerrain(tile, resolution, heights, protectedArea) }));
+  const heights = input.tiles.map(({ tile, heights }) => ({
+    tile,
+    heights: activeZone.maritime
+      ? carveSea(heights, tile, resolution, neighborhood.coastlines)
+      : shapeTerrain(tile, resolution, heights, protectedArea)
+  }));
   const byTile = new Map(heights.map(data => [tileKey(data.tile), data.heights]));
   const ground = (x: number, z: number) => {
     const wanted = worldToTile(x, z);

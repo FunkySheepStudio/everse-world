@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#17272c" />
     <title>Everse | World prototype</title>
   </head>
@@ -10,7 +10,7 @@
     <div id="app">
       <header>
         <div><span class="eyebrow">EVERSE / WEB PROTOTYPE</span><h1>A world in the making.</h1></div>
-        <span class="location">AUBENAS, FRANCE</span>
+        <span class="location"><span id="zone-label">AUBENAS, FRANCE</span> &middot; <a id="change-zone" href="?">Change zone</a></span>
       </header>
       <main>
         <div id="viewport" aria-label="3D world viewport"></div>
@@ -20,7 +20,8 @@
           <h2>Explore the terrain</h2>
           <p>Real elevation, OpenStreetMap buildings, and experimental imagery-guided biomes.</p>
           <button id="enter" type="button">Enter world</button>
-          <p class="controls">W A S D / Z Q S D to walk &middot; mouse to look &middot; F to fly &middot; H shadows &middot; Esc to release</p>
+          <p class="controls keyboard-hint">W A S D / Z Q S D to walk &middot; mouse to look &middot; F to fly &middot; H shadows &middot; Esc to release</p>
+          <p class="controls touch-hint">Touch: left stick to move &middot; drag the view to look &middot; Build to place &middot; Fly to take off, then &#9650; &#9660; for altitude</p>
           <p class="controls">OSM buildings are generated from a seed with walls, windows, floors and stairs; your edits are saved. Aim to build: 2 wall, 3 door, 4 window, 5 floor, 6 stairs. 1 places an extra slab.</p>
         </section>
         <aside class="status" aria-live="polite">
@@ -40,6 +41,13 @@
         <span>Buildings: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> &middot; Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen sources</a> &middot; Imagery: Esri, Vantor, Earthstar Geographics, GIS User Community</span>
       </footer>
     </div>
+    <section id="zone-picker" hidden aria-labelledby="zone-title">
+      <div class="zone-panel">
+        <span class="eyebrow">EVERSE / WEB PROTOTYPE</span>
+        <h2 id="zone-title">Choose a zone</h2>
+        <div id="zone-list"></div>
+      </div>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -42,6 +42,6 @@ describe('background world generation', () => {
     await expect(pending).rejects.toThrow('worker crashed');
     expect(FakeWorker.instance.terminated).toBe(true);
     expect(worker.warning).toContain('main thread');
-    await expect(worker.parse('{"elements":[]}')).resolves.toEqual({ buildings: [], lines: [], protectedLines: [] });
+    await expect(worker.parse('{"elements":[]}')).resolves.toEqual({ buildings: [], lines: [], protectedLines: [], coastlines: [] });
   });
 });

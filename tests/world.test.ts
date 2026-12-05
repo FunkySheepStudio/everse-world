@@ -324,6 +324,25 @@ describe('streaming world', () => {
     expect(world.status().hasErrors).toBe(false);
   });
 
+  it('falls back to a public Overpass when the local one has no data for the area', async () => {
+    vi.useFakeTimers();
+    mockElevation();
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!url.includes('overpass') && !url.startsWith('/api')) return { ok: true, blob: async () => new Blob() };
+      requested.push(url.split('?')[0]);
+      return url.startsWith('/api') ? osmResponse({ elements: [] }) : osmResponse({ elements: [{
+        type: 'way', id: 7, tags: { building: 'yes' },
+        geometry: [{ lat: 44.6190, lon: 4.3900 }, { lat: 44.6190, lon: 4.3910 }, { lat: 44.6200, lon: 4.3910 }, { lat: 44.6190, lon: 4.3900 }]
+      }] });
+    }));
+    const world = new World(new THREE.Scene(), () => {}, ['/api/overpass', 'https://overpass-api.de/api/interpreter']);
+    world.update(0, 0);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(requested).toEqual(['/api/overpass', 'https://overpass-api.de/api/interpreter']);
+    expect(world.status().hasErrors).toBe(false);
+  });
+
   it('retries an Overpass duplicate query response instead of reporting a JSON parse error', async () => {
     vi.useFakeTimers();
     mockElevation();
@@ -603,6 +622,9 @@ describe('streaming world', () => {
     world.update(TILE_SIZE * 4, 0);
     expect(instanceDispose).toHaveBeenCalledOnce();
     expect(geometryDispose).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    // Return to the same biome; distant tiles can use different tree templates.
+    world.update(0, 0);
     await vi.advanceTimersByTimeAsync(5000);
     let reused = false;
     scene.traverse(object => {

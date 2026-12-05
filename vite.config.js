@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   server: {
+    host: '0.0.0.0',
     proxy: {
       '/api/overpass': {
         target: 'http://127.0.0.1:12345',
@@ -10,6 +11,7 @@ export default defineConfig({
       }
     }
   },
+  preview: { host: '0.0.0.0' },
   optimizeDeps: {
     include: ['three', 'three/webgpu', 'three/tsl']
   },

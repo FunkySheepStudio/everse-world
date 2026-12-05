@@ -7,16 +7,17 @@ import { buildingStyle } from './building-style';
 import { ConstructionError, type ConstructionPlan } from './construction';
 import type { Building, Footprint } from './osm';
 import { createSurfaceMaterial, sharedSurfaceMaterial } from './surface-material';
+import { zoneStorageKey } from './zones';
 
 export type Part = 1 | 2 | 3;
 type Saved = { seed: number; sides: Record<string, Part>; procedural: boolean };
 export type Slab = { building: Building; footprint: Footprint; grid: TerrainAlignment };
 export type Edge = { building: string; key: string; a: Point; b: Point; grid: TerrainAlignment };
-const STORAGE_KEY = 'everse.osm-constructions.v1';
+const STORAGE_KEY = zoneStorageKey('everse.osm-constructions.v1');
 const OPENING = 1.8;
 const THICKNESS = 0.2;
 const CELL = 128;
-const BUILD_BUDGET = 6;
+const BUILD_BUDGET = 1;
 let glass: THREE.Material;
 sharedSurfaceMaterial({ color: BUILDING_GLASS_COLOR, transparent: true, opacity: 0.55 }, 'glass', material => { glass = material; });
 export function isSharedOsmMaterial(material: THREE.Material): boolean { return material === glass; }
@@ -53,6 +54,31 @@ function edges(slab: Slab): Edge[] {
   }
   return result;
 }
+
+// Fraction of segment a-b that runs along (within 0.3 m of) one of the rings' sides.
+export function sharedFraction(a: Point, b: Point, rings: Point[][]): number {
+  const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
+  if (length < 0.01) return 0;
+  const along = (p: Point) => ((p.x - a.x) * dx + (p.z - a.z) * dz) / length;
+  const across = (p: Point) => Math.abs((p.x - a.x) * dz - (p.z - a.z) * dx) / length;
+  const intervals: [number, number][] = [];
+  for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+    const c = ring[i], d = ring[(i + 1) % ring.length];
+    if (across(c) > 0.3 || across(d) > 0.3) continue;
+    const start = Math.max(0, Math.min(along(c), along(d))), end = Math.min(length, Math.max(along(c), along(d)));
+    if (end > start) intervals.push([start, end]);
+  }
+  intervals.sort((p, q) => p[0] - q[0]);
+  let covered = 0, reached = 0;
+  for (const [start, end] of intervals) {
+    covered += Math.max(0, end - Math.max(start, reached));
+    reached = Math.max(reached, end);
+  }
+  return covered / length;
+}
+
+// Two buildings sharing a wall would both build it, so the one with the greater id leaves it to the other.
+export const SHARED_WALL = 0.6;
 
 type IndexedFootprint = { building: string; footprint: Footprint; minX: number; maxX: number; minZ: number; maxZ: number };
 
@@ -268,6 +294,17 @@ export class OsmConstructions {
     this.built.delete(id);
   }
 
+  // True when a neighbouring building with a lower id already builds this wall.
+  private sharedWithWinner(edge: Edge): boolean {
+    const minX = Math.min(edge.a.x, edge.b.x) - 0.3, maxX = Math.max(edge.a.x, edge.b.x) + 0.3;
+    const minZ = Math.min(edge.a.z, edge.b.z) - 0.3, maxZ = Math.max(edge.a.z, edge.b.z) + 0.3;
+    const rings = this.footprints
+      .filter(other => other.building < edge.building && other.maxX >= minX && other.minX <= maxX &&
+        other.maxZ >= minZ && other.minZ <= maxZ && this.state(other.building).procedural)
+      .flatMap(other => [other.footprint.outer, ...other.footprint.holes]);
+    return rings.length > 0 && sharedFraction(edge.a, edge.b, rings) >= SHARED_WALL;
+  }
+
   private build(id: string, forceDetailed = false): void {
     this.unbuild(id);
     const slabs = this.slabsByBuilding.get(id);
@@ -286,6 +323,7 @@ export class OsmConstructions {
     for (const edge of buildingEdges) {
       const part = state.sides[edge.key] ?? generated?.get(edge.key);
       if (!part) continue;
+      if (!state.sides[edge.key] && this.sharedWithWinner(edge)) continue;
       const length = Math.hypot(edge.b.x - edge.a.x, edge.b.z - edge.a.z);
       if (part !== 1 && length < OPENING + 0.2) {
         this.warning = `Saved OSM opening is too narrow on ${edge.building}; data was retained.`;

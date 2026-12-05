@@ -2,7 +2,9 @@ import { addComponent, addEntity, createWorld, removeEntity } from 'bitecs';
 import { hash, tileOrigin, TILE_SIZE, valueNoise, type Tile } from './geo';
 
 export type Imagery = { width: number; height: number; pixels: Uint8ClampedArray };
-export type BiomeKind = 0 | 1 | 2;
+export const BIOMES = [0, 1, 2, 3, 4] as const;
+export type BiomeKind = typeof BIOMES[number];
+export type BiomeValues<T> = [T, T, T, T, T];
 export const TREE_VARIANTS = [0, 1, 2, 3] as const;
 export type TreeVariant = typeof TREE_VARIANTS[number];
 export type Plant = { x: number; y: number; z: number; biome: BiomeKind; variant: TreeVariant; height: number; radius: number; aspect: number; rotation: number; tint: number };
@@ -16,7 +18,9 @@ export function biomeProfileAt(imagery: Imagery, u: number, v: number, tile: Til
   const gx = tile.x + u, gz = tile.y + v;
   const climate = valueNoise(gx / 3, gz / 3, seed + 31);
   const clusters = valueNoise(gx * 3, gz * 3, seed + 73);
-  const biome: BiomeKind = red > green * 1.12 && red > blue * 1.12 ? 1 : climate > 0.53 ? 2 : 0;
+  const region = valueNoise(gx / 4, gz / 4, seed + 151);
+  const biome: BiomeKind = red > green * 1.12 && red > blue * 1.12 ? 1
+    : region < 0.36 ? 4 : region > 0.64 ? 3 : climate > 0.53 ? 2 : 0;
   const greenness = Math.max(0, Math.min(1, (green - red) / 80 + 0.4));
   const clearing = Math.max(0, Math.min(1, (valueNoise(gx * 5, gz * 5, seed + 103) - 0.22) / 0.2));
   const forestCover = 0.12 + 0.88 * clearing * clearing * (3 - 2 * clearing);

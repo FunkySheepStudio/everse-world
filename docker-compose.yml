@@ -10,8 +10,10 @@ services:
         mv /db/planet.osm.bz2 /db/planet.osm.pbf &&
         osmium extract --bbox 4.2653,44.5291,4.5153,44.7091 --strategy=complete_ways -o /db/aubenas.osm.pbf /db/planet.osm.pbf &&
         rm /db/planet.osm.pbf &&
-        osmium cat /db/aubenas.osm.pbf -o /db/planet.osm.bz2 &&
-        rm /db/aubenas.osm.pbf
+        osmium extract --bbox 4.0029,43.4309,4.2529,43.6109 --strategy=complete_ways -o /db/port-camargue.osm.pbf /db/languedoc-roussillon-latest.osm.pbf &&
+        osmium merge /db/aubenas.osm.pbf /db/port-camargue.osm.pbf -o /db/zones.osm.pbf &&
+        osmium cat /db/zones.osm.pbf -o /db/planet.osm.bz2 &&
+        rm /db/aubenas.osm.pbf /db/port-camargue.osm.pbf /db/zones.osm.pbf
       OVERPASS_USE_AREAS: "false"
       OVERPASS_STOP_AFTER_INIT: "false"
       OVERPASS_DIFF_URL: ""

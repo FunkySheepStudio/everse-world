@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { valueNoise } from './geo';
-import type { BiomeKind } from './biome';
+import type { BiomeKind, BiomeValues } from './biome';
 
 // Shared world-space geology: terrain colors, rock formations and vegetation all read the same fields,
 // so a rocky region looks rocky everywhere (ground, outcrops and sparse trees) and regions differ from each other.
@@ -41,10 +41,12 @@ const PROVINCES = [
   { dark: 0x9a8264, light: 0xeedcb4 }
 ].map(({ dark, light }) => ({ dark: new THREE.Color(dark), light: new THREE.Color(light) }));
 // How strongly each biome pulls rock toward its own hue.
-const BIOME_ROCK = [
+const BIOME_ROCK: BiomeValues<{ dark: THREE.Color; light: THREE.Color; weight: number }> = [
   { dark: new THREE.Color(0x7d6a5e), light: new THREE.Color(0xd2b79b), weight: 0.3 },
   { dark: new THREE.Color(0xa94f3b), light: new THREE.Color(0xdc8c64), weight: 0.45 },
-  { dark: new THREE.Color(0x805a6d), light: new THREE.Color(0xb78d9c), weight: 0.45 }
+  { dark: new THREE.Color(0x805a6d), light: new THREE.Color(0xb78d9c), weight: 0.45 },
+  { dark: new THREE.Color(0x856353), light: new THREE.Color(0xc9a180), weight: 0.3 },
+  { dark: new THREE.Color(0x667b7b), light: new THREE.Color(0xb0c3b9), weight: 0.45 }
 ];
 
 export type RockPalette = { dark: THREE.Color; light: THREE.Color };

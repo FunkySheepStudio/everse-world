@@ -1,6 +1,8 @@
+import { activeZone } from './zones';
+
 export const ZOOM = 16;
 const EARTH_CIRCUMFERENCE = 40075016.68557849;
-export const ORIGIN = { lat: 44.6191, lon: 4.3903 };
+export const ORIGIN = { lat: activeZone.lat, lon: activeZone.lon };
 export const TILE_SIZE = EARTH_CIRCUMFERENCE * Math.cos(ORIGIN.lat * Math.PI / 180) / 2 ** ZOOM;
 
 export type Point = { x: number; z: number };

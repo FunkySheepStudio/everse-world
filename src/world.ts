@@ -3,10 +3,11 @@ import { hash, insideRing, tileKey, tileOrigin, tileToGeo, TILE_SIZE, valueNoise
 import { ElevationSource } from './elevation';
 import { BuildingIndex, type Building } from './osm';
 import { BUILDING_RADIUS, SLAB_HEIGHT } from './building-geometry';
-import { biomeAt, biomeProfileAt, type Imagery } from './biome';
+import { biomeAt, biomeProfileAt, type BiomeValues, type Imagery } from './biome';
 import { fetchImagery } from './imagery';
 import { LinearNetwork } from './linear-features';
-import { generateNature, NATURE_CELLS, renderNature } from './nature';
+import { generateNature, NATURE_CELLS, natureCellBounds, renderNature } from './nature';
+import { generateUrbanProps, renderUrbanProps, type UrbanProp } from './urban-props';
 import { generateGrass, GRASS_CELL, GRASS_RADIUS, renderGrass, type GrassSample } from './grass';
 import { caveBounds, caveGround, createCaveGeometry, generateLandscape, ProtectedLandscape, RELIEF_PROTECTION_REACH, type Cave } from './landscape';
 import { renderForest } from './trees';
@@ -21,6 +22,8 @@ import type { FloorSource } from './upper-floors';
 import { restoreGeometry, sampleHeight, type Neighborhood } from './world-generation';
 import { WorldWorker } from './world-worker-client';
 import { sharedSurfaceMaterial } from './surface-material';
+import { SEA_LEVEL, seaSurface, underwater, WADING_DEPTH } from './sea';
+import { activeZone } from './zones';
 
 type State = 'loading' | 'ready' | 'error';
 type TileData = {
@@ -28,6 +31,7 @@ type TileData = {
   group: THREE.Group;
   vegetation: THREE.Group;
   landscape: THREE.Group;
+  water?: THREE.Mesh;
   cave?: Cave;
   rockFootprints?: { x: number; z: number; radius: number }[];
   terrain: State;
@@ -62,8 +66,14 @@ export function setWorldSurfaceMaterials(terrain: THREE.Material, linear: Record
 
 // Palettes are sRGB hex converted to the linear working space used by vertex colors.
 const rgb = (hex: number): [number, number, number] => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-const GRASS = [0x72ae3c, 0xdcae72, 0xb89cb2].map(rgb);
-const DRY_EARTH = [0xd2a566, 0xd08e58, 0xc9a28e].map(rgb);
+const GRASS = ([0x72ae3c, 0xdcae72, 0xb89cb2, 0xbda354, 0x769b80] satisfies BiomeValues<number>).map(rgb);
+const DRY_EARTH = ([0xd2a566, 0xd08e58, 0xc9a28e, 0xc18a58, 0x9b9f82] satisfies BiomeValues<number>).map(rgb);
+const SAND = rgb(0xdac89a);
+const SEABED = rgb(0x1d5663);
+const waterMaterial = new THREE.MeshStandardMaterial({ color: 0x2a8fb4, transparent: true, opacity: 0.62, roughness: 0.12, metalness: 0, depthWrite: false });
+// Opaque stand-in for the sea beyond the loaded tiles, close to the colour of deep water seen through the surface above.
+const farSeaMaterial = new THREE.MeshStandardMaterial({ color: 0x257995, roughness: 0.25, metalness: 0 });
+const FAR_SEA = 6000;
 const STRATUM = 9;
 const rockColors: RockPalette = { dark: new THREE.Color(), light: new THREE.Color() };
 function smooth(edge0: number, edge1: number, x: number): number {
@@ -84,6 +94,7 @@ export class World {
   private nearbySources?: { key: string; sources: FloorSource[] };
   private osmBuildings: Building[] = [];
   private linearGroup?: THREE.Group;
+  private farSea?: THREE.Mesh;
   private linearNetwork?: LinearNetwork;
   private buildingState: State = 'loading';
   private buildingError = '';
@@ -221,7 +232,8 @@ export class World {
     const northWest = tileToGeo(center.x - 1 - margin, center.y - 1 - margin);
     const southEast = tileToGeo(center.x + 2 + margin, center.y + 2 + margin);
     const bbox = [southEast.lat, northWest.lon, northWest.lat, southEast.lon].join(',');
-    return `[out:json][timeout:25];(way["building"]["building"!="no"](${bbox});relation["building"]["building"!="no"](${bbox});way["highway"](${bbox});way["waterway"](${bbox}););out geom;`;
+    const coastline = activeZone.maritime ? `;way["natural"="coastline"](${bbox})` : '';
+    return `[out:json][timeout:25];(way["building"]["building"!="no"](${bbox});relation["building"]["building"!="no"](${bbox});way["highway"](${bbox});way["waterway"](${bbox})${coastline};);out geom;`;
   }
 
   private cacheNeighborhood(key: string, data: Neighborhood): void {
@@ -314,6 +326,7 @@ export class World {
 
   private async requestBuildings(query: string): Promise<Neighborhood> {
     const errors: string[] = [];
+    let emptyLocal: Neighborhood | undefined;
     for (const endpoint of this.endpoints) {
       for (let attempt = 0; attempt < 4; attempt++) try {
         const now = Date.now();
@@ -331,13 +344,22 @@ export class World {
           }
           throw new Error(text.includes('duplicate_query') ? 'Overpass duplicate query; retries exhausted' : 'Overpass returned XML instead of JSON');
         }
-        return await this.worker.parse(text);
+        const neighborhood = await this.worker.parse(text);
+        // The local database only covers the zones it was imported with; an empty answer there is not authoritative.
+        if (endpoint.startsWith('/') && this.endpoints.length > 1 && !neighborhood.buildings.length &&
+            !neighborhood.lines.length && !neighborhood.coastlines?.length) {
+          emptyLocal = neighborhood;
+          errors.push('local Overpass proxy: no data for this area');
+          break;
+        }
+        return neighborhood;
       } catch (error) {
         const label = endpoint.startsWith('/') ? 'local Overpass proxy' : new URL(endpoint).hostname;
         errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         break;
       }
     }
+    if (emptyLocal) return emptyLocal;
     throw new Error(errors.join('; '));
   }
 
@@ -394,6 +416,7 @@ export class World {
         if (!tile) throw new Error('Missing terrain tile during generation');
         this.applyTerrainHeights(tile, data.heights);
       }
+      this.updateFarSea(center);
       if (this.buildingMesh) { this.scene.remove(this.buildingMesh); this.buildingMesh.geometry.dispose(); this.buildingMesh.dispose(); }
       if (this.linearGroup) {
         this.scene.remove(this.linearGroup);
@@ -488,7 +511,7 @@ export class World {
       const slopeZ = (heights[bottom * (RESOLUTION + 1) + x] - heights[top * (RESOLUTION + 1) + x]) / ((bottom - top) * step);
       const rocky = smooth(0.2, 0.7, Math.hypot(slopeX, slopeZ));
       // Dry earth patches and rocky-region gravel break up the grass; cliffs take their region's rock palette.
-      const dry = smooth(0.5, 0.75, valueNoise(wx / 85, wz / 85, 3301)) * (biome === 1 ? 0.5 : biome === 0 ? 0.45 : 0.85);
+      const dry = smooth(0.5, 0.75, valueNoise(wx / 85, wz / 85, 3301)) * (biome === 1 ? 0.5 : biome === 2 ? 0.85 : 0.45);
       const gravel = rockiness(wx, wz) * 0.8;
       const stratum = hash(Math.floor((height + valueNoise(wx / 60, wz / 60, 3302) * 6) / STRATUM), 3303);
       const palette = rockPalette(wx, wz, biome, rockColors);
@@ -502,9 +525,19 @@ export class World {
         const ground = (grass[k] + (earth[k] - grass[k]) * dry) * (1 - gravel) + rock * 1.05 * gravel;
         return (ground + (rock - ground) * rocky) * brightness + tint;
       };
-      color.setXYZ(index, channel('r', 0), channel('g', 1), channel('b', 2));
+      const channels = [channel('r', 0), channel('g', 1), channel('b', 2)];
+      let waterWeight = 0;
+      if (activeZone.maritime) {
+        // Sand turns into deeper blue-green with depth so the water reads as shallow near the coast and deep offshore.
+        waterWeight = smooth(0.35, -0.2, height);
+        const depth = smooth(-0.5, -7, height);
+        for (let k = 0; k < 3; k++) {
+          channels[k] += (SAND[k] + (SEABED[k] - SAND[k]) * depth - channels[k]) * waterWeight;
+        }
+      }
+      color.setXYZ(index, channels[0], channels[1], channels[2]);
       // The shader only paints dirt patches and grass detail where the ground is not rock; deserts keep fewer patches.
-      grassWeight.setX(index, (1 - rocky) * (1 - gravel) * (biome === 1 ? 0.5 : 1));
+      grassWeight.setX(index, (1 - rocky) * (1 - gravel) * (biome === 1 ? 0.5 : 1) * (1 - waterWeight));
     }
     color.needsUpdate = true;
     grassWeight.needsUpdate = true;
@@ -512,7 +545,7 @@ export class World {
 
   private createLandscape(data: TileData, protectedArea: ProtectedLandscape): void {
     if (!data.heights) throw new Error('Missing terrain for landscape');
-    const generated = generateLandscape(data.tile, RESOLUTION, data.heights, protectedArea);
+    const generated = activeZone.maritime ? {} : generateLandscape(data.tile, RESOLUTION, data.heights, protectedArea);
     const origin = tileOrigin(data.tile), heights = data.heights;
     data.landscape.traverse(object => { if (object instanceof THREE.Mesh) { object.geometry.dispose(); object.dispose(); } });
     data.landscape.clear();
@@ -554,6 +587,71 @@ export class World {
     terrain.geometry.computeVertexNormals();
     terrain.geometry.computeBoundingSphere();
     this.colorTerrain(data);
+    this.updateWater(data);
+  }
+
+  private updateWater(data: TileData): void {
+    if (!activeZone.maritime || !data.heights) return;
+    if (data.water) {
+      data.group.remove(data.water);
+      data.water.geometry.dispose();
+      data.water = undefined;
+    }
+    const positions = seaSurface(data.heights, data.tile, RESOLUTION);
+    if (!positions) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(positions.length).map((_, i) => i % 3 === 1 ? 1 : 0), 3));
+    data.water = new THREE.Mesh(geometry, waterMaterial);
+    data.water.name = 'sea';
+    data.group.add(data.water);
+  }
+
+  private updateFarSea(center: Tile): void {
+    if (!activeZone.maritime) return;
+    const ring = (tile: Tile) => this.tiles.get(tileKey(tile))?.heights;
+    // A side of the loaded area is open sea when most of its edge is underwater; the sea is then continued past it.
+    const open = (edge: (tile: Tile, i: number) => number | undefined, tiles: Tile[]) => {
+      let wet = 0, total = 0;
+      for (const tile of tiles) for (let i = 0; i <= RESOLUTION; i++) {
+        const height = edge(tile, i);
+        if (height === undefined) continue;
+        total++;
+        if (height < SEA_LEVEL) wet++;
+      }
+      return total > 0 && wet >= total / 2;
+    };
+    const across = [-1, 0, 1];
+    const row = (y: number) => across.map(dx => ({ x: center.x + dx, y }));
+    const column = (x: number) => across.map(dy => ({ x, y: center.y + dy }));
+    const north = open((tile, i) => ring(tile)?.[i], row(center.y - 1));
+    const south = open((tile, i) => ring(tile)?.[RESOLUTION * (RESOLUTION + 1) + i], row(center.y + 1));
+    const west = open((tile, i) => ring(tile)?.[i * (RESOLUTION + 1)], column(center.x - 1));
+    const east = open((tile, i) => ring(tile)?.[i * (RESOLUTION + 1) + RESOLUTION], column(center.x + 1));
+    const min = tileOrigin({ x: center.x - 1, y: center.y - 1 }), max = tileOrigin({ x: center.x + 2, y: center.y + 2 });
+    const positions: number[] = [];
+    const rectangle = (x0: number, z0: number, x1: number, z1: number) => positions.push(
+      x0, SEA_LEVEL, z0, x0, SEA_LEVEL, z1, x1, SEA_LEVEL, z0, x1, SEA_LEVEL, z0, x0, SEA_LEVEL, z1, x1, SEA_LEVEL, z1);
+    if (north) rectangle(min.x, min.z - FAR_SEA, max.x, min.z);
+    if (south) rectangle(min.x, max.z, max.x, max.z + FAR_SEA);
+    if (west) rectangle(min.x - FAR_SEA, min.z, min.x, max.z);
+    if (east) rectangle(max.x, min.z, max.x + FAR_SEA, max.z);
+    if (north && west) rectangle(min.x - FAR_SEA, min.z - FAR_SEA, min.x, min.z);
+    if (north && east) rectangle(max.x, min.z - FAR_SEA, max.x + FAR_SEA, min.z);
+    if (south && west) rectangle(min.x - FAR_SEA, max.z, min.x, max.z + FAR_SEA);
+    if (south && east) rectangle(max.x, max.z, max.x + FAR_SEA, max.z + FAR_SEA);
+    if (this.farSea) {
+      this.scene.remove(this.farSea);
+      this.farSea.geometry.dispose();
+      this.farSea = undefined;
+    }
+    if (!positions.length) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(positions.map((_, i) => i % 3 === 1 ? 1 : 0), 3));
+    this.farSea = new THREE.Mesh(geometry, farSeaMaterial);
+    this.farSea.name = 'far-sea';
+    this.scene.add(this.farSea);
   }
 
   private scheduleVegetation(data: TileData): void {
@@ -614,12 +712,23 @@ export class World {
 
   private blocksNature(x: number, z: number): boolean {
     if (!this.buildingIndex) throw new Error('Missing building collision index');
-    return !!this.linearNetwork?.blocksVegetation(x, z) || this.buildingIndex.collides({ x, z }, 3) || this.nearCave(x, z, 3);
+    return !!this.linearNetwork?.blocksVegetation(x, z) || this.buildingIndex.collides({ x, z }, 3) || this.nearCave(x, z, 3) || this.underwater(x, z);
+  }
+
+  private urbanProps(tile: Tile, cellX: number, cellZ: number, ground: (x: number, z: number) => number): UrbanProp[] {
+    const index = this.buildingIndex, network = this.linearNetwork;
+    if (!index || !network) throw new Error('Missing building collision index');
+    const cell = natureCellBounds(tile, cellX, cellZ), padding = 60;
+    const area = { minX: cell.minX - padding, maxX: cell.maxX + padding, minZ: cell.minZ - padding, maxZ: cell.maxZ + padding };
+    return generateUrbanProps(tile, cellX, cellZ, {
+      roads: network.roadsIn(area), buildings: index.within(area),
+      clearance: (x, z) => network.clearance(x, z), insideBuilding: (x, z, radius) => index.collides({ x, z }, radius)
+    }, ground, (x, z) => this.nearCave(x, z, 1) || this.underwater(x, z));
   }
 
   private blocksGrass(x: number, z: number): boolean {
     if (!this.buildingIndex) return true;
-    if (this.linearNetwork?.blocksVegetation(x, z) || this.buildingIndex.collides({ x, z }, 1)) return true;
+    if (this.linearNetwork?.blocksVegetation(x, z) || this.buildingIndex.collides({ x, z }, 1) || this.underwater(x, z)) return true;
     const data = this.tiles.get(tileKey(worldToTile(x, z)));
     if (data?.cave && this.insideBounds(x, z, caveBounds(data.cave, 1))) return true;
     return !!data?.rockFootprints?.some(rock => Math.hypot(rock.x - x, rock.z - z) < rock.radius * 0.9);
@@ -733,6 +842,8 @@ export class World {
           (px, pz) => sample(heights, (px - tileStart.x) / TILE_SIZE, (pz - tileStart.z) / TILE_SIZE),
           (px, pz) => this.blocksNature(px, pz));
         const group = renderNature(items);
+        group.add(...renderUrbanProps(this.urbanProps(owner, x - owner.x * NATURE_CELLS, z - owner.y * NATURE_CELLS,
+          (px, pz) => sample(heights, (px - tileStart.x) / TILE_SIZE, (pz - tileStart.z) / TILE_SIZE))));
         this.removeNature(key);
         this.staleDetails.delete(`nature:${key}`);
         this.details.set(key, group);
@@ -758,11 +869,21 @@ export class World {
     this.tiles.delete(id);
   }
 
-  ground(x: number, z: number): number | undefined {
+  private rawHeight(x: number, z: number): number | undefined {
     const data = this.tiles.get(tileKey(worldToTile(x, z)));
     if (!data?.heights) return;
     const origin = tileOrigin(data.tile);
     return sample(data.heights, (x - origin.x) / TILE_SIZE, (z - origin.z) / TILE_SIZE);
+  }
+
+  ground(x: number, z: number): number | undefined {
+    const height = this.rawHeight(x, z);
+    return height === undefined || !activeZone.maritime ? height : Math.max(height, SEA_LEVEL);
+  }
+
+  private underwater(x: number, z: number): boolean {
+    const height = this.rawHeight(x, z);
+    return height !== undefined && underwater(height);
   }
 
   collisionReady(): boolean {
@@ -898,6 +1019,7 @@ export class World {
 
   canWalk(x: number, z: number, footHeight?: number): boolean {
     if (!this.tileCollisionReady(x, z) || this.ground(x, z) === undefined) return false;
+    if (activeZone.maritime && (this.rawHeight(x, z) ?? 0) < SEA_LEVEL - WADING_DEPTH) return false;
     if ([...this.tiles.values()].some(tile => tile.cave && this.insideBounds(x, z,
       { minX: tile.cave.x, maxX: tile.cave.x + tile.cave.step, minZ: tile.cave.z, maxZ: tile.cave.z + tile.cave.step }))) return false;
     if (!this.buildingIndex) throw new Error('Missing building collision index');

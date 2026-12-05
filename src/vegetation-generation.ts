@@ -7,6 +7,8 @@ import { LinearNetwork } from './linear-features';
 import { generateRocks, type RockPiece } from './rocks';
 import { generateUrbanTrees } from './urban';
 import { sampleHeight, type Neighborhood } from './world-generation';
+import { underwater } from './sea';
+import { activeZone } from './zones';
 
 export type VegetationInput = {
   tile: Tile;
@@ -48,12 +50,17 @@ export function generateTileVegetation(input: VegetationInput): VegetationData {
     const bounds = caveBounds(data.cave, margin);
     return x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ;
   });
+  const submerged = (x: number, z: number) => {
+    const height = worldGround(x, z);
+    return height !== undefined && underwater(height);
+  };
   const blocked = (x: number, z: number, radius: number) => {
     const margin = radius + 3;
-    return protection.intersects({ minX: x - margin, maxX: x + margin, minZ: z - margin, maxZ: z + margin }) ||
+    return submerged(x, z) ||
+      protection.intersects({ minX: x - margin, maxX: x + margin, minZ: z - margin, maxZ: z + margin }) ||
       nearCave(x, z, margin);
   };
-  const rocks = generateRocks(tile, imagery, (x, z) => worldGround(x, z) ?? ground(x, z), blocked);
+  const rocks = activeZone.maritime ? [] : generateRocks(tile, imagery, (x, z) => worldGround(x, z) ?? ground(x, z), blocked);
   const footprints = rocks.filter(rock => rock.kind !== 'boulder' || rock.width > 0.8)
     .map(rock => ({ x: rock.x, z: rock.z, radius: Math.max(rock.width, rock.depth) }));
   const nearRock = (x: number, z: number, radius: number) =>
@@ -67,6 +74,6 @@ export function generateTileVegetation(input: VegetationInput): VegetationData {
   const urban = generateUrbanTrees(tile, imagery, {
     roads: network.roadsIn(area), buildings: index.within(area),
     clearance: (x, z) => network.clearance(x, z), insideBuilding: (x, z, radius) => index.collides({ x, z }, radius)
-  }, ground, (x, z, radius) => nearCave(x, z, radius + 3) || nearRock(x, z, radius) || slopeAt(x, z) > 0.7);
+  }, ground, (x, z, radius) => submerged(x, z) || nearCave(x, z, radius + 3) || nearRock(x, z, radius) || slopeAt(x, z) > 0.7);
   return { rocks, trees: [...plants, ...urban] };
 }

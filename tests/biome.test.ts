@@ -10,7 +10,7 @@ describe('streamed biome simulation', () => {
     const tile = { x: 33567, y: 23672 };
     expect(biomeAt(imagery(200, 100, 90), 0.5, 0.5, tile, 1937)).toBe(1);
     const green = biomeAt(imagery(40, 100, 40), 0.5, 0.5, tile, 1937);
-    expect([0, 2]).toContain(green);
+    expect([0, 2, 3, 4]).toContain(green);
     expect(biomeAt(imagery(40, 100, 40), 0.5, 0.5, tile, 1937)).toBe(green);
   });
 
@@ -65,6 +65,18 @@ describe('streamed biome simulation', () => {
     const desert = biomeProfileAt(red, 0, 0.4, { x: 33568, y: 23672 }, 42);
     expect(desert.biome).toBe(1);
     expect(desert.treeDensity).not.toBe(right.treeDensity);
+  });
+
+  it('creates both new forest regions deterministically across tile borders', () => {
+    const green = imagery(40, 100, 40);
+    const found = new Set<number>();
+    for (let z = 23640; z < 23700; z += 2) for (let x = 33540; x < 33600; x += 2) {
+      const tile = { x, y: z }, neighbor = { x: x + 1, y: z };
+      const profile = biomeProfileAt(green, 1, 0.4, tile, 1937);
+      expect(profile).toEqual(biomeProfileAt(green, 0, 0.4, neighbor, 1937));
+      found.add(profile.biome);
+    }
+    expect(found).toEqual(new Set([0, 2, 3, 4]));
   });
 
   it('creates sparse clearings among denser forest areas', () => {

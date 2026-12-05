@@ -1,13 +1,50 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { generateNature, NATURE_KINDS, renderNature, type NatureKind } from '../src/nature';
-import type { Imagery } from '../src/biome';
+import { biomeAt, type BiomeKind, type Imagery } from '../src/biome';
+import { renderGrass } from '../src/grass';
+import { rockPalette } from '../src/geology';
 
 const imagery = (r: number, g: number, b: number): Imagery => ({ width: 1, height: 1, pixels: new Uint8ClampedArray([r, g, b, 255]) });
 const green = imagery(40, 100, 40), desert = imagery(200, 120, 60);
 const tile = { x: 33567, y: 23672 };
 
 describe('nearby nature details', () => {
+  it('populates and renders the new forests with a density comparable to temperate forest', () => {
+    const regions = new Map<BiomeKind, { x: number; y: number }>();
+    for (let z = 23640; z < 23700 && regions.size < 3; z++) for (let x = 33540; x < 33600 && regions.size < 3; x++) {
+      const candidate = { x, y: z }, biome = biomeAt(green, 0.5, 0.5, candidate, 1937);
+      if (biome !== 0 && biome !== 3 && biome !== 4 || regions.has(biome)) continue;
+      if ([0, 0.5, 1].every(u => [0, 0.5, 1].every(v => biomeAt(green, u, v, candidate, 1937) === biome))) regions.set(biome, candidate);
+    }
+    expect([...regions.keys()].sort()).toEqual([0, 3, 4]);
+    const counts = new Map<BiomeKind, number>();
+    for (const [biome, region] of regions) {
+      const details = [];
+      for (let x = 2; x < 6; x++) for (let z = 2; z < 6; z++) {
+        details.push(...generateNature(region, x, z, green, () => 300, () => false).filter(detail => detail.biome === biome));
+      }
+      counts.set(biome, details.length);
+      expect(new Set(details.map(detail => detail.kind)).size).toBeGreaterThan(5);
+      const group = renderNature(details);
+      const meshes = group.children as THREE.InstancedMesh[];
+      expect(meshes.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(details.length);
+      for (const mesh of meshes) {
+        expect(Array.from(mesh.instanceColor!.array).every(Number.isFinite)).toBe(true);
+        mesh.dispose();
+      }
+      const grass = renderGrass([{ x: 0, y: 0, z: 0, scale: 1, rotation: 0, tint: 0.5, shade: 1, biome }]);
+      expect(Array.from(grass.instanceColor!.array).every(Number.isFinite)).toBe(true);
+      grass.dispose();
+      const rock = rockPalette(0, 0, biome);
+      expect([rock.dark.r, rock.dark.g, rock.dark.b, rock.light.r, rock.light.g, rock.light.b].every(Number.isFinite)).toBe(true);
+    }
+    for (const biome of [3, 4] as const) {
+      expect(counts.get(biome)!).toBeGreaterThan(counts.get(0)! * 0.7);
+      expect(counts.get(biome)!).toBeLessThan(counts.get(0)! * 1.3);
+    }
+  });
+
   it('generates repeatable, terrain-anchored and excluded details', () => {
     const generate = () => generateNature(tile, 3, 4, green, (x, z) => 300 + x * 0.01 + z * 0.01, () => false);
     const details = generate();

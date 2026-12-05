@@ -3,19 +3,23 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDING_RADIUS, DETAIL_RADIUS, DETAIL_RELEASE, FLOOR_SPACING, SLAB_HEIGHT, WALL_HEIGHT, footprintShape } from './building-geometry';
 import { ConstructionError, type ConstructionPlan, type WallTool } from './construction';
 import { insideRing, intersectTriangle, type Point } from './geo';
-import { edgeCollides, edgeDistance, edgeKey, proceduralWallParts, renderEdge, type Edge } from './osm-construction';
+import { edgeCollides, edgeDistance, edgeKey, proceduralWallParts, renderEdge, SHARED_WALL, sharedFraction, type Edge } from './osm-construction';
 import { bake, bakedStone, disposeTree } from './building-bake';
 import { buildingPalette } from './building-palette';
 import { buildingStyle } from './building-style';
 import type { Footprint } from './osm';
 import { createSurfaceMaterial } from './surface-material';
+import { zoneStorageKey } from './zones';
 
 export type FloorSource = { id: string; footprint: Footprint; min: number; max: number; seed: number; version: string };
 type Wall = [number, string, 1 | 2 | 3];
 type Site = [string, number, number, number, number, number, Wall[], boolean];
 type Focus = Point & { y?: number };
-type Active = { site: Site; source: FloorSource; group: THREE.Group; detailed: boolean; reach: string; edges: Map<number, Edge[]> };
-const STORAGE_KEY = 'everse.upper-floors.v1';
+type Active = {
+  site: Site; source: FloorSource; group: THREE.Group; detailed: boolean; reach: string;
+  waiting: boolean; layout: number; edges: Map<number, Edge[]>;
+};
+const STORAGE_KEY = zoneStorageKey('everse.upper-floors.v1');
 const RISE = FLOOR_SPACING;
 const MAX_LEVELS = 6;
 const GENERATION_BUDGET = 3;
@@ -374,6 +378,8 @@ export class UpperFloors {
   private readonly generated = new Map<string, { elevation: number; site?: Site }>();
   private nearby: FloorSource[] = [];
   private focus?: Point;
+  // Bumped whenever a building gains a layout, so buildings waiting on a neighbour can be rebuilt.
+  private layout = 0;
   private resolver?: (id: string, x: number, z: number) => FloorSource | undefined;
   warning = '';
 
@@ -384,6 +390,7 @@ export class UpperFloors {
 
   private setSites(sites: Site[]): void {
     this.sites = sites;
+    this.layout++;
     this.sitesById.clear();
     for (const site of sites) this.sitesById.set(site[0], [...this.sitesById.get(site[0]) ?? [], site]);
   }
@@ -410,6 +417,32 @@ export class UpperFloors {
     return edges;
   }
 
+  // Upper-level walls shared with a neighbour of lower id (up to its own height) are left to that neighbour.
+  // `waiting` is true while such a neighbour has no layout yet, so the result must be recomputed later.
+  private yielded(source: FloorSource, site: Site): { hidden: Set<string>; waiting: boolean } {
+    const hidden = new Set<string>();
+    if (site[4] < 1) return { hidden, waiting: false };
+    const { minX, maxX, minZ, maxZ } = footprintBounds(source.footprint);
+    let waiting = false;
+    const neighbors: { levels: number; rings: Point[][] }[] = [];
+    for (const other of this.nearby) {
+      if (other.id >= source.id) continue;
+      const box = footprintBounds(other.footprint);
+      if (box.maxX < minX - 0.3 || box.minX > maxX + 0.3 || box.maxZ < minZ - 0.3 || box.minZ > maxZ + 0.3) continue;
+      const known = this.saved(other) ?? this.generated.get(virtualKey(other))?.site;
+      if (!known && !this.generated.has(virtualKey(other))) waiting = true;
+      if (known && known[4] > 0) neighbors.push({ levels: known[4], rings: [other.footprint.outer, ...other.footprint.holes] });
+    }
+    for (let level = 1; level <= site[4]; level++) {
+      const rings = neighbors.filter(item => item.levels >= level).flatMap(item => item.rings);
+      if (!rings.length) continue;
+      for (const edge of levelEdges(source, site, level)) {
+        if (sharedFraction(edge.a, edge.b, rings) >= SHARED_WALL) hidden.add(`${level}:${edge.key}`);
+      }
+    }
+    return { hidden, waiting };
+  }
+
   // Layouts are generated for `nearby` buildings. Beyond the detail radius of `focus` a building is merged into a few
   // meshes, and close up only the levels within vertical reach (`focus.y`) stay individually editable.
   sync(resolve: (id: string, x: number, z: number) => FloorSource | undefined, nearby: FloorSource[] = this.nearby,
@@ -431,6 +464,7 @@ export class UpperFloors {
         if (budget-- <= 0) continue;
         entry = { elevation, site: generateSite(source, source.seed)?.site };
         this.generated.set(key, entry);
+        this.layout++;
       }
       if (entry.site) entries.push({ site: entry.site, source });
     }
@@ -443,7 +477,7 @@ export class UpperFloors {
       const detailed = current?.detailed ? distance <= DETAIL_RELEASE : distance <= DETAIL_RADIUS;
       const reach = detailed ? reachableLevels(site, focus?.y) : '';
       if (current && current.site === site && current.source.version === source.version &&
-          current.detailed === detailed && current.reach === reach) {
+          current.detailed === detailed && current.reach === reach && !(current.waiting && current.layout !== this.layout)) {
         wanted.add(key);
         continue;
       }
@@ -457,6 +491,7 @@ export class UpperFloors {
       if (current && rebuilt >= GENERATION_BUDGET && current.site === site) continue;
       rebuilt++;
       this.remove(key);
+      const { hidden, waiting } = this.yielded(source, site);
       let group = new THREE.Group();
       group.name = 'upper-floors';
       if (site[4] > 0) {
@@ -474,6 +509,7 @@ export class UpperFloors {
           }
           const edges = levelEdges(source, site, level);
           for (const [, key, part] of site[6].filter(wall => wall[0] === level)) {
+            if (hidden.has(`${level}:${key}`)) continue;
             const edge = edges.find(candidate => candidate.key === key);
             if (!edge || (part !== 1 && Math.hypot(edge.b.x - edge.a.x, edge.b.z - edge.a.z) < 2)) {
               warning = 'A saved upper-floor wall no longer matches its OSM footprint; its data was retained.';
@@ -500,7 +536,7 @@ export class UpperFloors {
         }
       }
       this.scene.add(group);
-      this.active.set(key, { site, source, group, detailed, reach, edges: new Map() });
+      this.active.set(key, { site, source, group, detailed, reach, waiting, layout: this.layout, edges: new Map() });
     }
     for (const key of this.active.keys()) if (!wanted.has(key)) this.remove(key);
     this.warning = warning;

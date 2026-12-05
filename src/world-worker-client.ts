@@ -1,4 +1,5 @@
 import { decodeElevation, type ElevationImage } from './elevation';
+import { activeZone } from './zones';
 import { parseNeighborhood, prepareNeighborhood, type Neighborhood, type PreparationInput, type PreparedNeighborhood } from './world-generation';
 import { generateTileVegetation, type VegetationData, type VegetationInput } from './vegetation-generation';
 
@@ -23,7 +24,7 @@ export class WorldWorker {
       return;
     }
     try {
-      this.worker = new Worker(new URL('./world-worker.ts', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./world-worker.ts', import.meta.url), { type: 'module', name: activeZone.id });
       this.worker.addEventListener('message', (event: MessageEvent<Response>) => {
         const job = this.pending.get(event.data.id);
         if (!job) return;

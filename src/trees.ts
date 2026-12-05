@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { TREE_VARIANTS, type BiomeKind, type Plant, type TreeVariant } from './biome';
+import { BIOMES, TREE_VARIANTS, type BiomeKind, type BiomeValues, type Plant, type TreeVariant } from './biome';
 import { hash, tileOrigin, TILE_SIZE, type Tile } from './geo';
 import { sharedSurfaceMaterial } from './surface-material';
 
 const PATCHES = 3;
 export const TREE_LOD_DISTANCES = [0, 140, 320] as const;
-const bark = [0x7d4e40, 0x8b4f3c, 0x95667f].map(color => new THREE.Color(color));
-const foliage = [0x86973f, 0xb8623b, 0xe3a3b9].map(color => new THREE.Color(color));
+const bark = ([0x7d4e40, 0x8b4f3c, 0x95667f, 0x744838, 0x655b50] satisfies BiomeValues<number>).map(color => new THREE.Color(color));
+const foliage = ([0x86973f, 0xb8623b, 0xe3a3b9, 0xd47932, 0x427665] satisfies BiomeValues<number>).map(color => new THREE.Color(color));
 // Per-instance shift toward autumn tones so a single mesh family still yields varied, warm canopies.
-const warmTarget = [new THREE.Color(1.7, 0.7, 0.35), new THREE.Color(1.15, 0.9, 0.7), new THREE.Color(1.2, 0.8, 1.1)];
-const warmStrength = [1, 0.5, 0.6];
+const warmTarget: BiomeValues<THREE.Color> = [new THREE.Color(1.7, 0.7, 0.35), new THREE.Color(1.15, 0.9, 0.7),
+  new THREE.Color(1.2, 0.8, 1.1), new THREE.Color(1.3, 0.65, 0.4), new THREE.Color(0.8, 1.05, 0.95)];
+const warmStrength: BiomeValues<number> = [1, 0.5, 0.6, 0.8, 0.35];
 let treeMaterial: THREE.Material;
 sharedSurfaceMaterial({ vertexColors: true, flatShading: true, shadowSide: THREE.BackSide }, 'vegetation', material => { treeMaterial = material; });
 
@@ -71,12 +72,12 @@ function template(biome: BiomeKind, variant: TreeVariant, level: number): THREE.
       trunk.push(branch(end, new THREE.Vector3(end.x * 1.12, height + 0.12, end.z * 1.12), 0.025));
     }
   }
-  if (biome === 0 && variant === 1 && level !== 2) {
-    const tiers = level === 0 ? 4 : 2;
+  if ((biome === 0 && variant === 1 && level !== 2) || biome === 4) {
+    const tiers = level === 2 ? 1 : level === 0 ? 4 + (biome === 4 ? variant : 0) : 2 + (biome === 4 ? variant % 2 : 0);
     for (let i = 0; i < tiers; i++) {
-      const t = i / (tiers - 1);
-      const cone = new THREE.ConeGeometry(0.73 - t * 0.3, 0.40, level === 0 ? 6 : 5);
-      cone.translate(sway, 0.40 + t * 0.42, 0);
+      const t = tiers === 1 ? 0 : i / (tiers - 1);
+      const cone = new THREE.ConeGeometry(0.73 - t * 0.3, level === 2 ? 0.8 : 0.40, level === 0 ? 6 : 5);
+      cone.translate(sway, level === 2 ? 0.65 : 0.40 + t * 0.42, 0);
       crown.push(cone);
     }
   } else if (biome === 1) {
@@ -117,7 +118,7 @@ function template(biome: BiomeKind, variant: TreeVariant, level: number): THREE.
   return merge([...trunk, ...crown]);
 }
 
-const templates = ([0, 1, 2] as const).map(biome => TREE_VARIANTS.map(variant => [0, 1, 2].map(level => template(biome, variant, level))));
+const templates = BIOMES.map(biome => TREE_VARIANTS.map(variant => [0, 1, 2].map(level => template(biome, variant, level))));
 
 export function renderForest(plants: Plant[], tile: Tile): THREE.Group {
   const group = new THREE.Group();
@@ -141,7 +142,7 @@ export function renderForest(plants: Plant[], tile: Tile): THREE.Group {
     for (let level = 0; level < 3; level++) {
       const content = new THREE.Group();
       content.name = `tree-lod-${level}`;
-      for (const biome of [0, 1, 2] as const) for (const variant of level === 2 ? [0] as const : TREE_VARIANTS) {
+      for (const biome of BIOMES) for (const variant of level === 2 ? [0] as const : TREE_VARIANTS) {
         const items = patch.filter(plant => plant.biome === biome && (level === 2 || plant.variant === variant));
         if (!items.length) continue;
         const mesh = new THREE.InstancedMesh(templates[biome][variant][level], treeMaterial, items.length);

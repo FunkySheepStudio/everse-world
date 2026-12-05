@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BiomeKind } from './biome';
+import type { BiomeKind, BiomeValues } from './biome';
 import { hash, valueNoise } from './geo';
 import { foliageShader } from './foliage-material';
 import { grassSuitability } from './geology';
@@ -75,7 +75,8 @@ foliageShader(material, { fadeStart: 32, fadeEnd: 46, wind: 0.35 });
 addSurfaceShader(material, 'vegetation');
 export function setGrassMaterial(gpuMaterial: THREE.Material): void { material = gpuMaterial; }
 // [lush, dry] colors per biome, blended by a slow noise field so meadows shift between green and straw.
-const PALETTE = [[0x6fa03c, 0xc4b255], [0xc2a85c, 0xe0c27a], [0x8f9ae0, 0xd9a0e0]].map(pair => pair.map(hex => new THREE.Color(hex)));
+const PALETTE = ([[0x6fa03c, 0xc4b255], [0xc2a85c, 0xe0c27a], [0x8f9ae0, 0xd9a0e0],
+  [0xb49342, 0xd6a653], [0x648f79, 0x9eae87]] satisfies BiomeValues<[number, number]>).map(pair => pair.map(hex => new THREE.Color(hex)));
 
 export function renderGrass(tufts: GrassTuft[]): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geometry, material, tufts.length);

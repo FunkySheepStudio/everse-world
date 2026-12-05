@@ -314,6 +314,20 @@ describe('upper floors and stairs', () => {
     expect([...levels()].sort()).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
+  it('leaves a shared upper-level wall to the neighbour with the lower id', () => {
+    const twin: FloorSource = {
+      ...source, id: 'osm:way/124',
+      footprint: { outer: [{ x: 4, z: -4 }, { x: 12, z: -4 }, { x: 12, z: 4 }, { x: 4, z: 4 }], holes: [] }
+    };
+    const resolve = (id: string) => id === source.id ? source : id === twin.id ? twin : undefined;
+    const scene = new THREE.Scene(), floors = new UpperFloors(scene, storage());
+    floors.sync(resolve, [source, twin]);
+    const shared = (id: string) => scene.children.flatMap(group => group.children)
+      .filter(child => child.userData.upper?.edge === '400,-400:400,400' && child.userData.upper.key.startsWith(id));
+    expect(shared(source.id).length).toBeGreaterThan(0);
+    expect(shared(twin.id)).toHaveLength(0);
+  });
+
   it('gives bigger footprints more floors than small ones', () => {
     const average = (area: number) => Array.from({ length: 100 }, (_, i) => upperLevels(area, i / 100))
       .reduce((sum, levels) => sum + levels, 0) / 100;

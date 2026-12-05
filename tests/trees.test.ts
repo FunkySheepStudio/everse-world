@@ -48,7 +48,7 @@ describe('instanced forest LOD', () => {
 
   it('renders distinct silhouettes nearby and batches their instances together at the far LOD', () => {
     const tile: Tile = { x: 33567, y: 23672 }, origin = tileOrigin(tile);
-    for (const biome of [0, 1, 2] as const) {
+    for (const biome of [0, 1, 2, 3, 4] as const) {
       const plants: Plant[] = ([0, 1, 2, 3] as const).map((variant, i) => ({
         x: origin.x + 10 + i, y: 300, z: origin.z + 10, biome, variant,
         height: 30, radius: 6, aspect: 0.8 + i * 0.1, rotation: i, tint: 0.85 + i * 0.05

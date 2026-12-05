@@ -4,6 +4,7 @@ import { SLAB_HEIGHT, WALL_HEIGHT } from './building-geometry';
 import { BUILDING_GLASS_COLOR, buildingPalette } from './building-palette';
 import type { FloorSource } from './upper-floors';
 import { createSurfaceMaterial, sharedSurfaceMaterial } from './surface-material';
+import { zoneStorageKey } from './zones';
 
 export type WallTool = 'wall' | 'door' | 'window';
 export type ConstructionTool = 'slab' | WallTool | 'floor' | 'stairs';
@@ -22,7 +23,7 @@ const HALF = SIZE / 2;
 const FLOOR = SLAB_HEIGHT;
 const THICKNESS = 0.2;
 const OPENING = 1.8;
-const STORAGE_KEY = 'everse.constructions.v1';
+const STORAGE_KEY = zoneStorageKey('everse.constructions.v1');
 let windowMaterial: THREE.Material;
 sharedSurfaceMaterial({ color: BUILDING_GLASS_COLOR, transparent: true, opacity: 0.55, side: THREE.DoubleSide }, 'glass', material => { windowMaterial = material; });
 

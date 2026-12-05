@@ -11,6 +11,9 @@ import { ConstructionError, Constructions, nearestSide, type ConstructionPlan, t
 import { ConstructionPreview } from './construction-preview';
 import { OsmConstructions } from './osm-construction';
 import { UpperFloors } from './upper-floors';
+import { createTouchControls, isTouchDevice } from './touch-controls';
+import { selectedZone, ZONES } from './zones';
+import { FpsBenchmark } from './fps-benchmark';
 import './style.css';
 
 function required<T extends HTMLElement>(selector: string): T {
@@ -19,7 +22,38 @@ function required<T extends HTMLElement>(selector: string): T {
   return element;
 }
 
+function zoneSearch(id?: string): string {
+  const params = new URLSearchParams(location.search);
+  if (id) params.set('zone', id); else params.delete('zone');
+  return `?${params}`;
+}
+
+// The zone fixes the world origin before any module generates geometry, so choosing one reloads the page with it.
+function showZonePicker(): void {
+  required<HTMLElement>('#zone-picker').hidden = false;
+  const list = required<HTMLDivElement>('#zone-list');
+  for (const zone of ZONES) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'zone-choice';
+    const name = document.createElement('strong'), description = document.createElement('span');
+    name.textContent = zone.name;
+    description.textContent = zone.description;
+    button.append(name, description);
+    button.addEventListener('click', () => { location.search = zoneSearch(zone.id); });
+    list.append(button);
+  }
+  list.querySelector('button')?.focus();
+}
+
 async function start(): Promise<void> {
+if (!selectedZone) {
+  showZonePicker();
+  return;
+}
+required<HTMLElement>('#zone-label').textContent = selectedZone.label;
+required<HTMLAnchorElement>('#change-zone').href = zoneSearch();
+document.title = `Everse | ${selectedZone.name}`;
 const viewport = required<HTMLDivElement>('#viewport');
 const status = required<HTMLParagraphElement>('#status');
 const mode = required<HTMLParagraphElement>('#mode');
@@ -30,6 +64,37 @@ const clockLabel = required<HTMLParagraphElement>('#clock');
 const rendererLabel = required<HTMLParagraphElement>('#renderer-status');
 const shadowLabel = required<HTMLParagraphElement>('#shadow-status');
 const buildStatus = required<HTMLParagraphElement>('#build-status');
+const benchmarkEnabled = new URLSearchParams(location.search).get('benchmark') === '1';
+const benchmark = benchmarkEnabled ? new FpsBenchmark() : undefined;
+let benchmarkOutput: HTMLTextAreaElement | undefined;
+let benchmarkButton: HTMLButtonElement | undefined;
+if (benchmark) {
+  benchmarkButton = document.createElement('button');
+  benchmarkButton.textContent = 'Run FPS benchmark (15 s)';
+  benchmarkOutput = document.createElement('textarea');
+  benchmarkOutput.readOnly = true;
+  benchmarkOutput.hidden = true;
+  benchmarkOutput.setAttribute('aria-label', 'FPS benchmark results');
+  benchmarkButton.addEventListener('click', () => {
+    if (document.hidden) {
+      benchmarkOutput!.hidden = false;
+      benchmarkOutput!.value = 'Keep this tab visible to run the benchmark.';
+      return;
+    }
+    benchmark.start();
+    benchmarkButton!.disabled = true;
+    benchmarkOutput!.hidden = false;
+    benchmarkOutput!.value = 'Measuring for 15 seconds. Move around to capture streaming and construction.';
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && benchmark.running) {
+      benchmark.cancel();
+      benchmarkButton!.disabled = false;
+      benchmarkOutput!.value = 'Benchmark interrupted because the tab was hidden.';
+    }
+  });
+  required<HTMLElement>('.status').append(benchmarkButton, benchmarkOutput);
+}
 const scene = new THREE.Scene();
 const requestedGpu = new URLSearchParams(location.search).get('renderer') !== 'webgl';
 let gpuActive = false;
@@ -54,6 +119,11 @@ if (requestedGpu) {
         gpuLost = true;
         console.error('WebGPU device lost:', info);
         rendererLabel.textContent = `WebGPU device lost: ${info.message}. Reload with ?renderer=webgl to use WebGL.`;
+        if (benchmark?.running) {
+          benchmark.cancel();
+          benchmarkButton!.disabled = false;
+          benchmarkOutput!.value = 'Benchmark interrupted: WebGPU device lost.';
+        }
       };
     } else {
       candidate.dispose();
@@ -152,7 +222,79 @@ function useDragControls(error: unknown): void {
   document.body.classList.add('playing');
   lookStatus.textContent = 'Mouse capture unavailable: hold the left mouse button and drag to look. Esc exits.';
 }
+let touchMode = false;
+function look(dx: number, dy: number): void {
+  camera.rotation.y -= dx * 0.002;
+  camera.rotation.x = Math.max(-1.45, Math.min(1.45, camera.rotation.x - dy * 0.002));
+}
+function leaveDragControls(): void {
+  controls = 'inactive';
+  dragPosition = undefined;
+  keys.clear();
+  document.body.classList.remove('playing');
+  lookStatus.textContent = '';
+}
+function selectTool(index: number): void {
+  buildTool = buildTools[index];
+  touch?.setTool(index);
+  if (constructions) buildStatus.textContent = `${osmStorageError ? `${osmStorageError} ` : ''}Build: ${buildTool} selected. ${touchMode ? 'Tap Build' : 'Click'} within reach.`;
+  previewMessage = '';
+  nextPreview = 0;
+}
+function toggleShadows(): void {
+  sky.shadowsEnabled = !sky.shadowsEnabled;
+  shadowLabel.textContent = `Sun shadows ${sky.shadowsEnabled ? 'on' : 'off'} · H to toggle`;
+}
+function toggleFlight(keepKeys = false): void {
+  if (flying) {
+    if (!world.canWalk(camera.position.x, camera.position.z) || constructions?.collides(camera.position.x, camera.position.z)) {
+      mode.textContent = 'Cannot land here. Move above clear, validated ground.';
+      return;
+    }
+    flying = false;
+    const terrain = world.playerGround(camera.position.x, camera.position.z);
+    const slab = constructions?.floor(camera.position.x, camera.position.z);
+    if (terrain !== undefined) camera.position.y = Math.max(terrain, slab ?? terrain) + 1.7;
+    mode.textContent = 'Walk mode · F to fly';
+  } else {
+    const ground = world.ground(camera.position.x, camera.position.z);
+    if (ground === undefined) {
+      mode.textContent = 'Cannot fly until local terrain is loaded.';
+      return;
+    }
+    world.leaveCave();
+    camera.position.y = Math.max(camera.position.y, ground + 20);
+    flying = true;
+    mode.textContent = 'Flight · ← → move sideways · ↑ ↓ altitude · W/Z and S forward/back · F to land';
+  }
+  document.body.classList.toggle('flying', flying);
+  if (!keepKeys) keys.clear();
+}
+let touch: ReturnType<typeof createTouchControls> | undefined;
+function useTouchControls(): void {
+  touchMode = true;
+  if (!touch) {
+    touch = createTouchControls(required<HTMLElement>('main'), renderer.domElement, {
+      setKey: (code, down) => { if (down) keys.add(code); else keys.delete(code); },
+      look,
+      selectTool,
+      build: buildAtReticle,
+      toggleFlight: () => { if (spawned) toggleFlight(true); },
+      toggleShadows,
+      skipHour: () => { timeOfDay += 1 / 24; },
+      exit: leaveDragControls
+    });
+    touch.setTool(buildTools.indexOf(buildTool));
+  }
+  controls = 'drag';
+  document.body.classList.add('touch', 'playing');
+  lookStatus.textContent = '';
+}
 enter.addEventListener('click', () => {
+  if (isTouchDevice()) {
+    useTouchControls();
+    return;
+  }
   if (!renderer.domElement.requestPointerLock) {
     useDragControls(new Error('Pointer Lock API is unavailable'));
     return;
@@ -188,8 +330,7 @@ document.addEventListener('mousemove', event => {
     if (dx || dy) dragged = true;
     dragPosition = { x: event.clientX, y: event.clientY };
   } else return;
-  camera.rotation.y -= dx * 0.002;
-  camera.rotation.x = Math.max(-1.45, Math.min(1.45, camera.rotation.x - dy * 0.002));
+  look(dx, dy);
 });
 function constructionPlan(): ConstructionPlan {
   if (!constructions) throw new ConstructionError('Construction storage is unavailable.');
@@ -228,8 +369,8 @@ function constructionPlan(): ConstructionPlan {
   return constructions.planCreate(x, z, world.constructionElevation(x, z));
 }
 
-renderer.domElement.addEventListener('click', event => {
-  if (!constructions || !spawned || controls === 'inactive' || event.button !== 0 || (controls === 'drag' && dragged)) return;
+function buildAtReticle(): void {
+  if (!constructions || !spawned || controls === 'inactive') return;
   try {
     preview.clear();
     scene.updateMatrixWorld(true);
@@ -243,13 +384,15 @@ renderer.domElement.addEventListener('click', event => {
     console.error('Construction:', error);
     buildStatus.textContent = `Build: ${error instanceof Error ? error.message : String(error)}`;
   }
+}
+
+renderer.domElement.addEventListener('click', event => {
+  if (touchMode || event.button !== 0 || (controls === 'drag' && dragged)) return;
+  buildAtReticle();
 });
 window.addEventListener('keydown', event => {
   if (controls !== 'inactive' && !event.repeat && /^Digit[1-6]$/.test(event.code)) {
-    buildTool = buildTools[Number(event.code.slice(-1)) - 1];
-    if (constructions) buildStatus.textContent = `${osmStorageError ? `${osmStorageError} ` : ''}Build: ${buildTool} selected. Click within reach.`;
-    previewMessage = '';
-    nextPreview = 0;
+    selectTool(Number(event.code.slice(-1)) - 1);
     event.preventDefault();
     return;
   }
@@ -258,43 +401,17 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (event.code === 'KeyH' && !event.repeat && controls !== 'inactive') {
-    sky.shadowsEnabled = !sky.shadowsEnabled;
-    shadowLabel.textContent = `Sun shadows ${sky.shadowsEnabled ? 'on' : 'off'} · H to toggle`;
+    toggleShadows();
     event.preventDefault();
     return;
   }
   if (event.code === 'Escape' && controls === 'drag') {
-    controls = 'inactive';
-    dragPosition = undefined;
-    keys.clear();
-    document.body.classList.remove('playing');
-    lookStatus.textContent = '';
+    leaveDragControls();
     event.preventDefault();
     return;
   }
   if (event.code === 'KeyF' && !event.repeat && spawned && controls !== 'inactive') {
-    if (flying) {
-      if (!world.canWalk(camera.position.x, camera.position.z) || constructions?.collides(camera.position.x, camera.position.z)) {
-        mode.textContent = 'Cannot land here. Move above clear, validated ground.';
-        return;
-      }
-      flying = false;
-      const terrain = world.playerGround(camera.position.x, camera.position.z);
-      const slab = constructions?.floor(camera.position.x, camera.position.z);
-      if (terrain !== undefined) camera.position.y = Math.max(terrain, slab ?? terrain) + 1.7;
-      mode.textContent = 'Walk mode · F to fly';
-    } else {
-      const ground = world.ground(camera.position.x, camera.position.z);
-      if (ground === undefined) {
-        mode.textContent = 'Cannot fly until local terrain is loaded.';
-        return;
-      }
-      world.leaveCave();
-      camera.position.y = Math.max(camera.position.y, ground + 20);
-      flying = true;
-      mode.textContent = 'Flight · ← → move sideways · ↑ ↓ altitude · W/Z and S forward/back · F to land';
-    }
-    keys.clear();
+    toggleFlight();
     event.preventDefault();
   }
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.code)) {
@@ -310,6 +427,15 @@ window.addEventListener('blur', () => { keys.clear(); dragPosition = undefined; 
 const clock = new THREE.Clock();
 function animate(): void {
   if (gpuLost) return;
+  if (benchmark?.running) {
+    const result = benchmark.frame(performance.now(), {
+      x: camera.position.x, y: camera.position.y, z: camera.position.z, world: status.textContent ?? ''
+    });
+    if (result) {
+      benchmarkOutput!.value = `${rendererLabel.textContent}\n${viewport.clientWidth}x${viewport.clientHeight}, pixel ratio ${renderer.getPixelRatio()}, shadows ${sky.shadowsEnabled ? 'on' : 'off'}\n${result}`;
+      benchmarkButton!.disabled = false;
+    }
+  }
   const dt = Math.min(clock.getDelta(), 0.05);
   timeOfDay = (timeOfDay + dt / DAY_SECONDS) % 1;
   const label = formatTime(timeOfDay);
@@ -319,15 +445,19 @@ function animate(): void {
   }
   sky.update(timeOfDay, camera, clock.elapsedTime);
   windTime.value = clock.elapsedTime;
+  if (benchmark?.running) benchmark.mark('sky', performance.now());
   constructions?.sync(camera.position.x, camera.position.z, (x, z) => world.canFly(x, z));
+  if (benchmark?.running) benchmark.mark('saved constructions', performance.now());
+  world.tick();
+  if (benchmark?.running) benchmark.mark('OSM buildings', performance.now());
   if (upperFloors) {
     const previousWarning = upperFloors.warning;
-    world.tick();
     upperFloors.sync((id, x, z) => id.startsWith('osm:')
       ? world.resolveFloorSource(id, x, z) : constructions?.resolveFloorSource(id), world.floorSourcesNear(),
     { x: camera.position.x, y: camera.position.y, z: camera.position.z });
     if (upperFloors.warning !== previousWarning) refresh();
-  } else world.tick();
+  }
+  if (benchmark?.running) benchmark.mark('upper floors', performance.now());
   const terrainGround = flying ? world.ground(camera.position.x, camera.position.z) : world.playerGround(camera.position.x, camera.position.z);
   const floor = flying ? undefined : constructions?.floor(camera.position.x, camera.position.z);
   const ground = terrainGround === undefined || floor === undefined ? terrainGround : Math.max(terrainGround, floor);
@@ -392,6 +522,7 @@ function animate(): void {
     }
   }
   if (spawned && controls !== 'inactive' && performance.now() >= nextPreview) {
+    if (benchmark?.running) benchmark.mark('movement', performance.now());
     nextPreview = performance.now() + 100;
     try {
       preview.show(constructionPlan());
@@ -409,15 +540,24 @@ function animate(): void {
       }
     }
   } else if (controls === 'inactive' || !spawned) {
+    if (benchmark?.running) benchmark.mark('movement', performance.now());
     preview.clear();
+  } else {
+    if (benchmark?.running) benchmark.mark('movement', performance.now());
   }
+  if (benchmark?.running) benchmark.mark('preview', performance.now());
   try {
     renderer.render(scene, camera);
   } catch (error) {
     console.error('World rendering failed:', error);
     rendererLabel.textContent = `Rendering failed: ${error instanceof Error ? error.message : String(error)}.${gpuActive ? ' Reload with ?renderer=webgl to use WebGL.' : ''}`;
+    if (benchmark?.running) {
+      benchmark.cancel();
+      benchmarkOutput!.value = 'Benchmark interrupted: rendering failed. Reload the page to retry.';
+    }
     return;
   }
+  if (benchmark?.running) benchmark.mark('render submission', performance.now());
   requestAnimationFrame(animate);
 }
 animate();

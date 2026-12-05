@@ -38,6 +38,27 @@ describe('OSM construction', () => {
     expect([...first.values()]).toContain(3);
   });
 
+  it('builds nearby walls progressively while retaining slab floors', () => {
+    const buildings = [0, 30, 60].map((offset, index): Building => ({
+      id: `way/${100 + index}`, height: 9, footprints: [{
+        outer: [{ x: offset, z: 0 }, { x: offset + 10, z: 0 }, { x: offset + 10, z: 10 }, { x: offset, z: 10 }],
+        holes: []
+      }]
+    }));
+    const slabs = buildings.map(item => ({ building: item, footprint: item.footprints[0], grid }));
+    const osm = new OsmConstructions(storage());
+    osm.update(5, 5);
+    osm.setSlabs(slabs, buildings);
+    expect(osm.collides(5, 0)).toBe(true);
+    expect(osm.collides(35, 0)).toBe(false);
+    expect(osm.floor(35, 5)).toBe(20.12);
+    osm.update(5, 5);
+    expect(osm.collides(35, 0)).toBe(true);
+    expect(osm.collides(65, 0)).toBe(false);
+    osm.update(5, 5);
+    expect(osm.collides(65, 0)).toBe(true);
+  });
+
   it('varies palettes, roofs and window density between seeds while staying repeatable', () => {
     const seeds = Array.from({ length: 200 }, (_, i) => i * 7919 + 1);
     const walls = new Set(seeds.map(seed => buildingPalette(seed).wall.getHexString()));
@@ -185,6 +206,21 @@ describe('OSM construction', () => {
     osm.update(5, 5);
     expect(osm.group.children).toHaveLength(8);
     expect(meshCount(osm)).toBe(detailedMeshes);
+  });
+
+  it('builds a wall shared by two buildings only once', () => {
+    const neighbor: Building = {
+      id: 'way/9', height: 6, footprints: [{
+        outer: [{ x: 10, z: 2 }, { x: 20, z: 2 }, { x: 20, z: 8 }, { x: 10, z: 8 }], holes: []
+      }]
+    };
+    const neighborSlab: Slab = { building: neighbor, footprint: neighbor.footprints[0], grid };
+    const osm = new OsmConstructions(storage());
+    osm.setSlabs([slab, neighborSlab], [building, neighbor]);
+    const walls = osm.group.children.map(child => osm.edgeFromObject(child)!);
+    expect(walls.filter(edge => edge.building === 'way/9')).toHaveLength(3);
+    expect(walls.filter(edge => edge.building === building.id)).toHaveLength(8);
+    expect(osm.collides(10, 5)).toBe(true);
   });
 
   it('supports courtyard walls and reports changed OSM geometry without deleting edits', () => {

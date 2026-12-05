@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { biomeProfileAt, type BiomeKind, type Imagery } from './biome';
+import { biomeProfileAt, type BiomeKind, type BiomeValues, type Imagery } from './biome';
 import { foliageShader } from './foliage-material';
 import { hash, tileOrigin, TILE_SIZE, valueNoise, type Tile } from './geo';
 import { rockiness } from './geology';
@@ -16,11 +16,15 @@ const MUSHROOM_CAPS = [0xd0443a, 0xa8754a, 0xe08a3a, 0xb86ad8];
 const VARIANTS: Record<NatureKind, number> = {
   shrub: 1, rock: 3, flower: FLOWER_COLORS.length, mushroom: MUSHROOM_CAPS.length, agave: 1, log: 2, stump: 2, fern: 1, cactus: 1, pebbles: 1, crystal: 1
 };
-// Relative frequency per biome [temperate forest, desert, alien forest]. Context (forest density, rocky ground) reshapes it.
-const WEIGHTS: Record<NatureKind, [number, number, number]> = {
-  shrub: [0.14, 0.10, 0.12], rock: [0.08, 0.18, 0.08], flower: [0.22, 0.03, 0.16], mushroom: [0.10, 0, 0.18], agave: [0, 0.14, 0.05],
-  log: [0.08, 0.03, 0.05], stump: [0.06, 0.02, 0.04], fern: [0.18, 0, 0.10], cactus: [0, 0.22, 0], pebbles: [0.06, 0.22, 0.05], crystal: [0, 0, 0.17]
+// Relative frequency per biome: temperate, desert, alien, autumn, boreal.
+const WEIGHTS: Record<NatureKind, BiomeValues<number>> = {
+  shrub: [0.14, 0.10, 0.12, 0.14, 0.13], rock: [0.08, 0.18, 0.08, 0.08, 0.10],
+  flower: [0.22, 0.03, 0.16, 0.22, 0.19], mushroom: [0.10, 0, 0.18, 0.13, 0.14],
+  agave: [0, 0.14, 0.05, 0, 0], log: [0.08, 0.03, 0.05, 0.08, 0.10],
+  stump: [0.06, 0.02, 0.04, 0.06, 0.07], fern: [0.18, 0, 0.10, 0.18, 0.18],
+  cactus: [0, 0.22, 0, 0, 0], pebbles: [0.06, 0.22, 0.05, 0.06, 0.06], crystal: [0, 0, 0.17, 0, 0]
 };
+const DENSITY: BiomeValues<number> = [0.9, 0.4, 0.8, 0.9, 0.9];
 
 function modifier(kind: NatureKind, rocky: number, forest: number): number {
   const woods = 0.4 + 1.2 * forest;
@@ -44,6 +48,14 @@ function pickKind(biome: BiomeKind, rocky: number, forest: number, roll: number)
   return NATURE_KINDS[0];
 }
 
+// Candidate positions tried per cell, before the biome and the blocked areas thin them out.
+const ATTEMPTS = 480;
+
+export function natureCellBounds(tile: Tile, cellX: number, cellZ: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  const origin = tileOrigin(tile), step = TILE_SIZE / NATURE_CELLS;
+  return { minX: origin.x + cellX * step, maxX: origin.x + (cellX + 1) * step, minZ: origin.z + cellZ * step, maxZ: origin.z + (cellZ + 1) * step };
+}
+
 export function generateNature(
   tile: Tile, cellX: number, cellZ: number, imagery: Imagery,
   ground: (x: number, z: number) => number, blocked: (x: number, z: number) => boolean, seed = 1937
@@ -51,11 +63,11 @@ export function generateNature(
   const origin = tileOrigin(tile);
   const result: NatureDetail[] = [];
   const cellIdX = tile.x * NATURE_CELLS + cellX, cellIdZ = tile.y * NATURE_CELLS + cellZ;
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < ATTEMPTS; i++) {
     const random = (salt: number) => hash(cellIdX * 131 + i, cellIdZ * 137 + salt, seed + salt);
     const u = (cellX + random(1)) / NATURE_CELLS, v = (cellZ + random(2)) / NATURE_CELLS;
     const { biome, treeDensity } = biomeProfileAt(imagery, u, v, tile, seed);
-    if (random(3) > [0.9, 0.4, 0.8][biome]) continue;
+    if (random(3) > DENSITY[biome]) continue;
     const x = origin.x + u * TILE_SIZE, z = origin.z + v * TILE_SIZE;
     if (blocked(x, z)) continue;
     const y = ground(x, z);
@@ -82,7 +94,7 @@ export function generateNature(
   return result;
 }
 
-function flat(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
+export function flat(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
   const result = geometry.index ? geometry.toNonIndexed() : geometry;
   if (result !== geometry) geometry.dispose();
   const paint = new THREE.Color(color), position = result.getAttribute('position'), colors = new Float32Array(position.count * 3);
@@ -103,7 +115,7 @@ function shaded(geometry: THREE.BufferGeometry, low: number, high: number): THRE
   return result;
 }
 
-function join(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+export function join(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const result = mergeGeometries(parts);
   parts.forEach(part => part.dispose());
   if (!result) throw new Error('Could not create nature detail geometry');
@@ -269,10 +281,16 @@ const geometries: Record<NatureKind, THREE.BufferGeometry[]> = {
   crystal: [crystalGeometry()]
 };
 // Flowers and mushrooms carry their own colors; everything else is tinted per biome.
-const TINTS: Partial<Record<NatureKind, number[]>> = {
-  shrub: [0x7f9a3c, 0xa56a3e, 0xc590ab], rock: [0xa57862, 0xb9694b, 0x8f6d7c], agave: [0x5f9150, 0x86a35a, 0xc88fb6],
-  log: [0x8a6a4c, 0x9b7f5e, 0x8e7090], stump: [0x8f6f50, 0xa08a66, 0x907690], fern: [0x4f8a3c, 0x8c9a4a, 0x7d9ad0],
-  cactus: [0x6f9e5a, 0x7aa65d, 0x8fb0d8], pebbles: [0xb09a88, 0xc4a37c, 0x9d8fa3], crystal: [0x9ad0e8, 0xe3a3a3, 0xa98cf0]
+const TINTS: Partial<Record<NatureKind, BiomeValues<number>>> = {
+  shrub: [0x7f9a3c, 0xa56a3e, 0xc590ab, 0xc87938, 0x608375],
+  rock: [0xa57862, 0xb9694b, 0x8f6d7c, 0x967568, 0x829394],
+  agave: [0x5f9150, 0x86a35a, 0xc88fb6, 0x85965b, 0x6e9985],
+  log: [0x8a6a4c, 0x9b7f5e, 0x8e7090, 0x86543d, 0x78685d],
+  stump: [0x8f6f50, 0xa08a66, 0x907690, 0x8f6044, 0x807064],
+  fern: [0x4f8a3c, 0x8c9a4a, 0x7d9ad0, 0x9a8b38, 0x4f806b],
+  cactus: [0x6f9e5a, 0x7aa65d, 0x8fb0d8, 0x79955c, 0x6a9080],
+  pebbles: [0xb09a88, 0xc4a37c, 0x9d8fa3, 0xa88e7e, 0x9caaa8],
+  crystal: [0x9ad0e8, 0xe3a3a3, 0xa98cf0, 0xd5b49b, 0x9bc7c9]
 };
 let solid: THREE.Material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
 let thin: THREE.Material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
@@ -285,6 +303,8 @@ export function setNatureMaterials(solidMaterial: THREE.Material, thinMaterial: 
   solid = solidMaterial;
   thin = thinMaterial;
 }
+
+export const solidNatureMaterial = (): THREE.Material => solid;
 
 export function renderNature(details: NatureDetail[]): THREE.Group {
   const group = new THREE.Group();
