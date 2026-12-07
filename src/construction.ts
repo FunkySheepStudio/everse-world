@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { hash, tileKey, worldToTile } from './geo';
+import { collides, hash, tileKey, worldToTile } from './geo';
 import { SLAB_HEIGHT, WALL_HEIGHT } from './building-geometry';
 import { BUILDING_GLASS_COLOR, buildingPalette } from './building-palette';
 import type { FloorSource } from './upper-floors';
+import type { MirrorBuilding } from './mirror-world';
 import { createSurfaceMaterial, sharedSurfaceMaterial } from './surface-material';
 import { zoneStorageKey } from './zones';
 
 export type WallTool = 'wall' | 'door' | 'window';
-export type ConstructionTool = 'slab' | WallTool | 'floor' | 'stairs';
+export type ConstructionTool = 'slab' | WallTool | 'floor';
 export class ConstructionError extends Error {}
 export type ConstructionPlan = {
   key: string;
@@ -26,6 +27,11 @@ const OPENING = 1.8;
 const STORAGE_KEY = zoneStorageKey('everse.constructions.v1');
 let windowMaterial: THREE.Material;
 sharedSurfaceMaterial({ color: BUILDING_GLASS_COLOR, transparent: true, opacity: 0.55, side: THREE.DoubleSide }, 'glass', material => { windowMaterial = material; });
+
+function constructionFootprint(x: number, z: number): FloorSource['footprint'] {
+  return { outer: [{ x: x - HALF, z: z - HALF }, { x: x + HALF, z: z - HALF },
+    { x: x + HALF, z: z + HALF }, { x: x - HALF, z: z + HALF }], holes: [] };
+}
 
 export function decodeConstructions(text: string): Construction[] {
   const data: unknown = JSON.parse(text);
@@ -198,6 +204,15 @@ export class Constructions {
     this.center = signature;
   }
 
+  mirrorBuildings(): MirrorBuilding[] {
+    return [...this.visible.entries()].map(([key, object]) => {
+      const { x, y, z } = object.position;
+      return {
+        id: `player:${key}`, base: y + FLOOR, footprint: constructionFootprint(x, z)
+      };
+    });
+  }
+
   intersect(ray: THREE.Raycaster): { building: Construction; point: THREE.Vector3; distance: number } | undefined {
     const hits = ray.intersectObjects([...this.visible.values()], true);
     const hit = hits[0];
@@ -210,9 +225,20 @@ export class Constructions {
   }
 
   collides(x: number, z: number, footHeight?: number): boolean {
-    return this.nearby(x, z).some(b => Math.abs(x - b[0] / 100) < 4 && Math.abs(z - b[1] / 100) < 4 &&
+    return this.blocksInterior(x, z, footHeight ?? -Infinity, footHeight === undefined ? Infinity : footHeight + 1.7) ||
+      this.nearby(x, z).some(b => Math.abs(x - b[0] / 100) < 4 && Math.abs(z - b[1] / 100) < 4 &&
       (footHeight === undefined || footHeight < b[2] / 100 + FLOOR + WALL_HEIGHT - 0.01) &&
       constructionCollides(b, x, z));
+  }
+
+  blocksInterior(x: number, z: number, foot: number, head: number): boolean {
+    return this.nearby(x, z).some(building => {
+      if (!building[4]) return false;
+      const base = building[2] / 100 + FLOOR;
+      if (foot >= base + WALL_HEIGHT || head <= base) return false;
+      const footprint = constructionFootprint(building[0] / 100, building[1] / 100);
+      return collides({ x, z }, footprint.outer, 0.6);
+    });
   }
 
   floor(x: number, z: number): number | undefined {
@@ -226,8 +252,7 @@ export class Constructions {
     const x = building[0] / 100, z = building[1] / 100, elevation = building[2] / 100 + FLOOR;
     return {
       id: `player:${building[0]},${building[1]}`, min: elevation, max: elevation, seed: building[3], version: group.uuid,
-      footprint: { outer: [{ x: x - HALF, z: z - HALF }, { x: x + HALF, z: z - HALF },
-        { x: x + HALF, z: z + HALF }, { x: x - HALF, z: z + HALF }], holes: [] }
+      footprint: constructionFootprint(x, z)
     };
   }
 
@@ -257,6 +282,10 @@ export class Constructions {
     const current = partAt(building, side);
     if (tool !== 'wall' && current === 0) throw new ConstructionError('Place a wall on this side first.');
     const updated = withPart(building, side, tool === 'wall' ? 1 : tool === 'door' ? 2 : 3);
+    if (!building[4] && Math.abs(playerX - building[0] / 100) < HALF + 0.6 &&
+        Math.abs(playerZ - building[1] / 100) < HALF + 0.6) {
+      throw new ConstructionError('Move outside the construction before placing its first wall.');
+    }
     if (constructionCollides(updated, playerX, playerZ)) throw new ConstructionError('Move away from this wall before editing it.');
     return updated;
   }

@@ -25,8 +25,8 @@ function setup(store = storage()): { floors: UpperFloors; scene: THREE.Scene; st
   return { floors, scene, store };
 }
 
-describe('upper floors and stairs', () => {
-  it('creates seeded, walkable floors and stairs for an edited building without storing geometry', () => {
+describe('upper floors', () => {
+  it('creates seeded floors and roofs without rendering saved stairs', () => {
     const first = setup(), second = setup();
     expect(first.floors.generateProcedural(source, source.seed)).toBe('created');
     expect(second.floors.generateProcedural(source, source.seed)).toBe('created');
@@ -38,15 +38,11 @@ describe('upper floors and stairs', () => {
     expect(site[4]).toBeGreaterThan(0);
     expect(site[5]).toBe((1 << site[4]) - 1);
     expect(site[6].length).toBeGreaterThan(0);
-    const centerX = site[1] / 100, centerZ = site[2] / 100;
-    expect(first.floors.walkHeight(centerX - 0.8, centerZ - 2.2, 100, 100)).toBeGreaterThan(100);
-    expect(first.scene.getObjectByName('upper-floors')?.children.some(child => child.userData.stairs)).toBe(true);
+    expect(first.scene.getObjectByName('upper-floors')?.children.some(child => child.userData.stairs)).toBe(false);
     const roof = first.scene.getObjectByName('generated-roof-surface') as THREE.Mesh;
     expect(roof).toBeDefined();
     const floor = first.scene.getObjectByName('upper-floors')!.children[0].children[0] as THREE.Mesh;
     expect((floor.material as THREE.MeshLambertMaterial).color).toEqual(buildingPalette(source.seed).wall);
-    const staircase = first.scene.getObjectByName('upper-floors')!.children.find(child => child.userData.stairs)!;
-    expect(((staircase.children[0] as THREE.Mesh).material as THREE.MeshLambertMaterial).color).toEqual(buildingPalette(source.seed).floor);
     const roofColor = roof.geometry.getAttribute('color');
     const roofTint = new THREE.Color().fromBufferAttribute(roofColor, 0), expectedRoof = buildingPalette(source.seed, site[4]).roof;
     expect(roofTint.r).toBeCloseTo(expectedRoof.r, 5);
@@ -119,7 +115,7 @@ describe('upper floors and stairs', () => {
     expect(restoredScene.getObjectByName('generated-roof-surface')).toBeDefined();
   });
 
-  it('closes the roof above the stairs while leaving the floors open, including after reload', () => {
+  it('closes the former stairwell in floors and roof, including after reload', () => {
     const { floors, scene, store } = setup();
     expect(floors.generateProcedural(source, source.seed)).toBe('created');
     const site = JSON.parse(store.getItem('everse.upper-floors.v1')!).sites[0];
@@ -130,7 +126,7 @@ describe('upper floors and stairs', () => {
       const floor = current.getObjectByName('upper-floors')!.children[0];
       const ray = new THREE.Raycaster(new THREE.Vector3(x, 130, z), new THREE.Vector3(0, -1, 0));
       expect(ray.intersectObject(roof, true).length).toBeGreaterThan(0);
-      expect(ray.intersectObject(floor, true)).toHaveLength(0);
+      expect(ray.intersectObject(floor, true).length).toBeGreaterThan(0);
     };
     check(scene);
     check(setup(store).scene);
@@ -176,11 +172,13 @@ describe('upper floors and stairs', () => {
     scene.updateMatrixWorld(true);
     const roof = scene.getObjectByName('generated-roof-surface')!;
     expect(roof).toBeDefined();
+    expect(floors.blocksInterior(4, 4, 101, 102.7)).toBe(false);
+    expect(floors.blocksInterior(0, 0, 101, 102.7)).toBe(true);
     const ray = new THREE.Raycaster(new THREE.Vector3(4, 120, 4), new THREE.Vector3(0, -1, 0));
     expect(ray.intersectObject(roof, true)).toHaveLength(0);
   });
 
-  it('previews, saves and reloads floors with an open stairwell', () => {
+  it('previews, saves and reloads closed floors', () => {
     const { floors, scene, store } = setup();
     const plan = floors.plan(source, 0, 'floor', { x: 0, z: 0 });
     const previewMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.4, side: THREE.DoubleSide });
@@ -194,7 +192,7 @@ describe('upper floors and stairs', () => {
     expect((built.material as THREE.Material).shadowSide).toBe(THREE.BackSide);
     expect(Array.from(built.geometry.getAttribute('position').array)).toEqual(previewPosition);
     const ray = new THREE.Raycaster(new THREE.Vector3(0, 110, 0), new THREE.Vector3(0, -1, 0));
-    expect(ray.intersectObject(floorsMesh, true)).toHaveLength(0);
+    expect(ray.intersectObject(floorsMesh, true).length).toBeGreaterThan(0);
     ray.set(new THREE.Vector3(3, 110, 3), new THREE.Vector3(0, -1, 0));
     expect(ray.intersectObject(floorsMesh, true)[0].point.y).toBeCloseTo(103.8);
     expect(floorsMesh.getObjectByName('generated-roof-surface')).toBeUndefined();
@@ -203,48 +201,23 @@ describe('upper floors and stairs', () => {
     expect(store.getItem('everse.upper-floors.v1')).not.toContain('geometry');
   });
 
-  it('walks up and down two alternating stair flights without falling off an upper floor', () => {
-    const { floors } = setup();
-    floors.plan(source, 0, 'floor', { x: 0, z: 0 }).commit();
-    floors.plan(source, 0, 'stairs', { x: 0, z: 0 }).commit();
-    floors.plan(source, 1, 'floor', { x: 0, z: 0 }).commit();
-    floors.plan(source, 2, 'stairs', { x: 0, z: 0 }).commit();
-    let height = 100;
-    const step = (x: number, z: number) => {
-      const next = floors.walkHeight(x, z, height, 100);
-      expect(next).toBeDefined();
-      expect(Math.abs(next! - height)).toBeLessThan(0.55);
-      height = next!;
-    };
-    for (let z = -2.2; z <= 2.2; z += 0.1) step(-0.8, z);
-    step(-0.8, 2.25);
-    expect(height).toBeCloseTo(103.8);
-    for (let x = -0.8; x <= 0.8; x += 0.1) step(x, 2.25);
-    for (let z = 2.2; z >= -2.2; z -= 0.1) step(0.8, z);
-    step(0.8, -2.25);
-    expect(height).toBeCloseTo(107.6);
-    expect(floors.walkHeight(5, 0, height, 100)).toBeUndefined();
-    for (let z = -2.2; z <= 2.2; z += 0.1) step(0.8, z);
-    step(0.8, 2.25);
-    expect(height).toBeCloseTo(103.8);
+  it('retains saved stair data without rendering or allowing new stairs', () => {
+    const saved = JSON.stringify({ version: 1, sites: [[source.id, 0, 0, 10000, 2, 3, [], true]] });
+    const store = storage(saved), { floors, scene } = setup(store);
+    expect(scene.getObjectByName('upper-floors')?.children.some(child => child.userData.stairs)).toBe(false);
+    expect(floors.walkHeight(-0.8, -2.2, 100, 100)).toBe(100);
+    expect(() => floors.plan(source, 0, 'stairs', { x: 0, z: 0 })).toThrow('temporarily unavailable');
+    expect(store.getItem('everse.upper-floors.v1')).toBe(saved);
+    floors.plan(source, 2, 'floor', { x: 0, z: 0 }).commit();
+    expect(JSON.parse(store.getItem('everse.upper-floors.v1')!).sites[0][5]).toBe(3);
   });
 
-  it('previews open treads and walks at the height of the actual steps', () => {
-    const { floors, scene } = setup();
-    floors.plan(source, 0, 'floor', { x: 0, z: 0 }).commit();
-    const plan = floors.plan(source, 0, 'stairs', { x: 0, z: 0 });
-    const preview = plan.render(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-    preview.updateMatrixWorld(true);
-    const z = -2.2 + 8.5 * 4.4 / 18, top = 100 + 9 * 3.8 / 18;
-    const ray = new THREE.Raycaster(new THREE.Vector3(-0.8, 100.5, z), new THREE.Vector3(0, 1, 0));
-    const underside = ray.intersectObject(preview, true)[0];
-    expect(underside.point.y).toBeCloseTo(top - 0.1);
-    plan.commit();
-    expect(floors.walkHeight(-0.8, z, top, 100)).toBeCloseTo(top);
-    scene.updateMatrixWorld(true);
-    const built = scene.getObjectByName('upper-floors')!.children.find(child => child.userData.stairs)!;
-    const hit = ray.intersectObject(built, true)[0];
-    expect(hit.point.y).toBeCloseTo(underside.point.y);
+  it('blocks flight through the building volume but not above its roof or outside it', () => {
+    const { floors } = setup();
+    expect(floors.generateProcedural(source, source.seed)).toBe('created');
+    expect(floors.blocksInterior(0, 0, 104, 105.7)).toBe(true);
+    expect(floors.blocksInterior(0, 0, 200, 201.7)).toBe(false);
+    expect(floors.blocksInterior(10, 0, 104, 105.7)).toBe(false);
   });
 
   it('joins upper-level walls to the underside of the next floor', () => {
@@ -277,7 +250,7 @@ describe('upper floors and stairs', () => {
   it('rejects unsafe footprints and failed writes without overwriting existing data', () => {
     const { floors, store } = setup();
     const narrow: FloorSource = { ...source, footprint: { outer: [{ x: 0, z: 0 }, { x: 3, z: 0 }, { x: 3, z: 3 }, { x: 0, z: 3 }], holes: [] } };
-    expect(() => floors.plan(narrow, 0, 'floor', { x: 1, z: 1 })).toThrow('clear area');
+    expect(() => floors.plan(narrow, 0, 'floor', { x: 4, z: 4 })).toThrow('footprint');
     expect(() => floors.plan({ ...source, min: 98 }, 0, 'floor', { x: 0, z: 0 })).toThrow('uneven');
     const plan = floors.plan(source, 0, 'floor', { x: 0, z: 0 });
     vi.spyOn(store, 'setItem').mockImplementation(() => { throw new Error('Storage full'); });

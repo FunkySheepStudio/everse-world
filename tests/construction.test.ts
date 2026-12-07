@@ -5,6 +5,7 @@ import {
   type Construction
 } from '../src/construction';
 import { ConstructionPreview } from '../src/construction-preview';
+import { MirrorWorld } from '../src/mirror-world';
 
 function storage(initial: string | null = null): Storage {
   let value = initial;
@@ -19,6 +20,25 @@ function storage(initial: string | null = null): Storage {
 }
 
 describe('player constructions', () => {
+  it('uses player foundations for the mirror city and removes unloaded copies', () => {
+    const scene = new THREE.Scene(), buildings = new Constructions(scene, storage());
+    const mirror = new MirrorWorld(scene);
+    buildings.create(10, 20, 100, 12345);
+    buildings.sync(10, 20, () => true);
+    mirror.setPlayerBuildings(buildings.mirrorBuildings());
+    scene.updateMatrixWorld(true);
+    const reflected = mirror.group.getObjectByName('mirror-towers')!;
+    expect(new THREE.Box3().setFromObject(reflected).max.y).toBeCloseTo(620.12);
+    const ray = new THREE.Raycaster(new THREE.Vector3(10, 105, 20), new THREE.Vector3(0, -1, 0), 0, 10);
+    buildings.edit(buildings.intersect(ray)!.building, 0, 'wall', 10, 15);
+    buildings.sync(10, 20, () => true);
+    mirror.setPlayerBuildings(buildings.mirrorBuildings());
+    expect(mirror.group.getObjectByName('mirror-towers')).toBe(reflected);
+    buildings.sync(10, 20, () => false);
+    mirror.setPlayerBuildings(buildings.mirrorBuildings());
+    expect(mirror.group.getObjectByName('mirror-towers')).toBeUndefined();
+  });
+
   it('round-trips the seed and independent side edits without storing geometry', () => {
     const store = storage();
     const scene = new THREE.Scene();
@@ -28,18 +48,23 @@ describe('player constructions', () => {
     scene.updateMatrixWorld(true);
     const ray = new THREE.Raycaster(new THREE.Vector3(10, 105, 20), new THREE.Vector3(0, -1, 0), 0, 10);
     const selected = buildings.intersect(ray)!;
-    buildings.edit(selected.building, 0, 'wall', 10, 20);
+    expect(() => buildings.edit(selected.building, 0, 'wall', 10, 20)).toThrow('Move outside');
+    buildings.edit(selected.building, 0, 'wall', 10, 15);
     buildings.sync(10, 20, () => true);
     scene.updateMatrixWorld(true);
-    buildings.edit(buildings.intersect(ray)!.building, 0, 'door', 10, 20);
+    buildings.edit(buildings.intersect(ray)!.building, 0, 'door', 10, 15);
     const saved = store.getItem('everse.constructions.v1')!;
     const [record] = decodeConstructions(saved);
     expect(record).toEqual([1000, 2000, 10000, 12345, 2]);
     expect(saved).not.toContain('geometry');
     const restored = new Constructions(new THREE.Scene(), store);
     expect(restored.floor(10, 20)).toBeCloseTo(100.12);
-    expect(restored.collides(10, 17)).toBe(false);
+    expect(restored.collides(10, 17)).toBe(true);
     expect(restored.collides(12, 17)).toBe(true);
+    expect(restored.collides(10, 20)).toBe(true);
+    expect(restored.blocksInterior(10, 20, 101, 102.7)).toBe(true);
+    expect(restored.blocksInterior(10, 20, 110, 111.7)).toBe(false);
+    expect(restored.collides(10, 14)).toBe(false);
   });
 
   it('uses the clicked side and creates aligned openings and wall collisions', () => {
@@ -165,7 +190,7 @@ describe('player constructions', () => {
     scene.updateMatrixWorld(true);
     const ray = new THREE.Raycaster(new THREE.Vector3(0, 15, 0), new THREE.Vector3(0, -1, 0));
     const selected = buildings.intersect(ray)!;
-    const plan = buildings.planEdit(selected.building, 1, 'wall', 0, 0);
+    const plan = buildings.planEdit(selected.building, 1, 'wall', 5, 0);
     preview.show(plan);
     expect(scene.getObjectByName('construction-preview')?.children).toHaveLength(1);
     expect(decodeConstructions(store.getItem('everse.constructions.v1')!)[0][4]).toBe(0);

@@ -18,11 +18,11 @@
         <section class="overlay">
           <span class="eyebrow">FIELD NOTES / 001</span>
           <h2>Explore the terrain</h2>
-          <p>Real elevation, OpenStreetMap buildings, and experimental imagery-guided biomes.</p>
+          <p>Explore real terrain and a futuristic mirror world above it.</p>
           <button id="enter" type="button">Enter world</button>
-          <p class="controls keyboard-hint">W A S D / Z Q S D to walk &middot; mouse to look &middot; F to fly &middot; H shadows &middot; Esc to release</p>
-          <p class="controls touch-hint">Touch: left stick to move &middot; drag the view to look &middot; Build to place &middot; Fly to take off, then &#9650; &#9660; for altitude</p>
-          <p class="controls">OSM buildings are generated from a seed with walls, windows, floors and stairs; your edits are saved. Aim to build: 2 wall, 3 door, 4 window, 5 floor, 6 stairs. 1 places an extra slab.</p>
+          <p class="controls keyboard-hint">W A S D / Z Q S D to walk &middot; mouse to look &middot; F to fly, &#8593; to reach the suspended mirror world &middot; descend and press F to land &middot; H shadows &middot; Esc to release</p>
+          <p class="controls touch-hint">Touch: left stick to move &middot; drag the view to look &middot; Fly and &#9650; to reach the mirror world &middot; descend and tap Fly to land &middot; Build to place</p>
+          <p class="controls">OSM buildings have seeded walls, windows and floors; your edits are saved. Interiors are temporarily inaccessible. Aim to build: 2 wall, 3 door, 4 window, 5 floor. 1 places an extra slab.</p>
         </section>
         <aside class="status" aria-live="polite">
           <span class="eyebrow">WORLD STREAM</span>
@@ -32,7 +32,7 @@
           <p id="renderer-status"></p>
           <p id="shadow-status">Sun shadows on &middot; H to toggle</p>
           <p id="look-status"></p>
-          <p id="build-status">Build: 1 slab &middot; 2 wall &middot; 3 door &middot; 4 window &middot; 5 floor &middot; 6 stairs</p>
+          <p id="build-status">Build: 1 slab &middot; 2 wall &middot; 3 door &middot; 4 window &middot; 5 floor</p>
           <button id="retry" type="button" hidden>Retry failed data</button>
         </aside>
       </main>

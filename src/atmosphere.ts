@@ -24,6 +24,7 @@ const KEYS: Key[] = [
 ];
 const MOON_COLOR = new THREE.Color(0x8aa0e6);
 const FOREST_HAZE = new THREE.Color(0xc3cfcc), SAND_HAZE = new THREE.Color(0xf1d6ae);
+const MIRROR_SKY = new THREE.Color(0x26366e), MIRROR_HORIZON = new THREE.Color(0x8497c9);
 
 export type Atmosphere = {
   top: THREE.Color; horizon: THREE.Color; sunColor: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color; cloud: THREE.Color;
@@ -165,6 +166,7 @@ export class Sky {
   private readonly transform = new THREE.Object3D();
   private forestHaze = 0;
   private sandHaze = 0;
+  private mirrorHaze = 0;
   private lastElapsed?: number;
 
   constructor(private readonly scene: THREE.Scene, gpuSky?: (uniforms: SkyUniforms) => THREE.Material,
@@ -214,19 +216,22 @@ export class Sky {
     });
   }
 
-  update(time: number, camera: THREE.Camera, elapsed: number, landcover?: LandcoverKind): void {
+  update(time: number, camera: THREE.Camera, elapsed: number, landcover?: LandcoverKind, mirror = false): void {
     const a = atmosphereAt(time, this.state);
     const dt = this.lastElapsed === undefined ? 0 : Math.max(0, Math.min(1, elapsed - this.lastElapsed));
     this.lastElapsed = elapsed;
     const blend = 1 - Math.exp(-dt / 4);
     this.forestHaze += ((landcover === 'forest' ? 1 : 0) - this.forestHaze) * blend;
     this.sandHaze += ((landcover === 'sand' ? 1 : 0) - this.sandHaze) * blend;
+    this.mirrorHaze += ((mirror ? 1 : 0) - this.mirrorHaze) * blend;
     const position = camera.position;
     this.dome.position.copy(position);
     this.uniforms.topColor.value.copy(a.top);
+    this.uniforms.topColor.value.lerp(MIRROR_SKY, this.mirrorHaze * 0.35);
     this.uniforms.horizonColor.value.copy(a.horizon);
     this.uniforms.horizonColor.value.lerp(FOREST_HAZE, this.forestHaze * 0.1 * (1 - a.night));
     this.uniforms.horizonColor.value.lerp(SAND_HAZE, this.sandHaze * 0.12 * (1 - a.night));
+    this.uniforms.horizonColor.value.lerp(MIRROR_HORIZON, this.mirrorHaze * 0.22 * (1 - a.night));
     this.uniforms.sunColor.value.copy(a.sunColor);
     this.uniforms.sunDirection.value.copy(a.sunDirection);
     this.uniforms.moonDirection.value.copy(a.moonDirection);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { intersectTriangle, terrainBreaks, type Point, type TerrainAlignment } from './geo';
+import { intersectTriangle, terrainProfile, type Point, type TerrainAlignment } from './geo';
 import type { Footprint } from './osm';
 
 export function footprintShape(footprint: Footprint): THREE.Shape {
@@ -29,7 +29,7 @@ export const DETAIL_RELEASE = 22;
 export function terrainSlabGeometry(footprint: Footprint, grid: TerrainAlignment): THREE.BufferGeometry {
   const shape = new THREE.ShapeGeometry(footprintShape(footprint));
   const source = shape.getAttribute('position'), index = shape.getIndex();
-  const triangles: Point[][] = [];
+  const triangles: Point[][] = [], topTriangles: Point[][] = [];
   const positions: number[] = [];
   const point = (i: number): Point => ({ x: source.getX(i), z: -source.getY(i) });
   const height = (p: Point): number => {
@@ -41,6 +41,9 @@ export function terrainSlabGeometry(footprint: Footprint, grid: TerrainAlignment
   const count = index ? index.count : source.count;
   for (let i = 0; i < count; i += 3) {
     const triangle = [point(index ? index.getX(i) : i), point(index ? index.getX(i + 1) : i + 1), point(index ? index.getX(i + 2) : i + 2)];
+    const area = (triangle[1].x - triangle[0].x) * (triangle[2].z - triangle[0].z) -
+      (triangle[1].z - triangle[0].z) * (triangle[2].x - triangle[0].x);
+    if (Math.abs(area) >= 1e-8) topTriangles.push(area > 0 ? [triangle[0], triangle[2], triangle[1]] : triangle);
     const minX = Math.floor((Math.min(...triangle.map(p => p.x)) - grid.origin.x) / grid.step);
     const maxX = Math.floor((Math.max(...triangle.map(p => p.x)) - grid.origin.x) / grid.step);
     const minZ = Math.floor((Math.min(...triangle.map(p => p.z)) - grid.origin.z) / grid.step);
@@ -63,8 +66,10 @@ export function terrainSlabGeometry(footprint: Footprint, grid: TerrainAlignment
   }
   shape.dispose();
   if (!Number.isFinite(highest)) throw new Error('Building footprint has no usable area');
-  for (const triangle of triangles) {
+  for (const triangle of topTriangles) {
     positions.push(...triangle.flatMap(p => [p.x, highest, p.z]));
+  }
+  for (const triangle of triangles) {
     const bottom = triangle.map(height);
     if (bottom.some(y => highest - y > 1e-6)) {
       for (let i = 2; i >= 0; i--) positions.push(triangle[i].x, bottom[i], triangle[i].z);
@@ -77,14 +82,20 @@ export function terrainSlabGeometry(footprint: Footprint, grid: TerrainAlignment
     }, 0);
     const reverse = ringIndex === 0 ? area < 0 : area > 0;
     for (let i = 0; i < ring.length; i++) {
-      const a = ring[i], b = ring[(i + 1) % ring.length], breaks = terrainBreaks(a, b, grid);
+      const a = ring[i], b = ring[(i + 1) % ring.length], breaks = terrainProfile(a, b, grid);
       const along = (t: number): Point => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
       for (let j = 1; j < breaks.length; j++) {
         const p = along(breaks[j - 1]), q = along(breaks[j]);
         const topP = [p.x, highest, p.z], topQ = [q.x, highest, q.z];
-        const groundP = [p.x, height(p), p.z], groundQ = [q.x, height(q), q.z];
-        if (reverse) positions.push(...topP, ...groundQ, ...topQ, ...topP, ...groundP, ...groundQ);
-        else positions.push(...topP, ...topQ, ...groundQ, ...topP, ...groundQ, ...groundP);
+        const heightP = height(p), heightQ = height(q);
+        const groundP = [p.x, heightP, p.z], groundQ = [q.x, heightQ, q.z];
+        if (reverse) {
+          if (heightQ !== highest) positions.push(...topP, ...groundQ, ...topQ);
+          if (heightP !== highest) positions.push(...topP, ...groundP, ...groundQ);
+        } else {
+          if (heightQ !== highest) positions.push(...topP, ...topQ, ...groundQ);
+          if (heightP !== highest) positions.push(...topP, ...groundQ, ...groundP);
+        }
       }
     }
   }

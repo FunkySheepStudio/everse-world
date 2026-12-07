@@ -26,6 +26,31 @@ const grid = { origin: { x: 0, z: 0 }, step: 10, height: () => 20 };
 const slab: Slab = { building, footprint: building.footprints[0], grid };
 
 describe('OSM construction', () => {
+  it('blocks flight near a building across a spatial cell boundary', () => {
+    const osm = new OsmConstructions(storage());
+    osm.setSlabs([slab], [building]);
+    expect(osm.blocksInterior(-0.3, 5, 21, 22.7)).toBe(true);
+    expect(osm.blocksInterior(-0.7, 5, 21, 22.7)).toBe(false);
+    expect(osm.blocksInterior(5, 5, 21, 22.7)).toBe(false);
+    expect(osm.blocksInterior(-0.3, 5, 30, 31.7)).toBe(false);
+  });
+
+  it('merges coplanar wall segments without flattening a terrain bend', () => {
+    const a = { x: 0, z: 0 }, b = { x: 10, z: 0 };
+    const edge = { building: building.id, key: edgeKey(a, b), a, b };
+    const flat = renderEdge({ ...edge, grid: { origin: a, step: 1, height: () => 20 } }, 1, 42,
+      new THREE.MeshBasicMaterial());
+    const bent = renderEdge({ ...edge, grid: { origin: a, step: 1, height: x => 20 + Math.max(0, x - 5) } }, 1, 42,
+      new THREE.MeshBasicMaterial());
+    expect((flat.children[0] as THREE.Mesh).geometry.getAttribute('position').count).toBe(36);
+    expect((bent.children[0] as THREE.Mesh).geometry.getAttribute('position').count).toBe(72);
+    for (const group of [flat, bent]) {
+      const mesh = group.children[0] as THREE.Mesh;
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  });
+
   it('creates a repeatable mix of real wall, door and window parts', () => {
     const edges = [slab.footprint.outer, ...slab.footprint.holes].flatMap(ring =>
       ring.map((a, index) => {

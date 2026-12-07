@@ -73,6 +73,7 @@ describe('terrain-following building foundations', () => {
   it('does not duplicate the underside where a level slab has no thickness', () => {
     const footprint = { outer: [{ x: 0, z: 0 }, { x: 8, z: 0 }, { x: 8, z: 8 }, { x: 0, z: 8 }], holes: [] };
     const geometry = terrainSlabGeometry(footprint, { origin: { x: 0, z: 0 }, step: 10, height: () => 100 });
+    expect(geometry.getAttribute('position').count).toBe(6);
     const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.updateMatrixWorld(true);
@@ -80,6 +81,22 @@ describe('terrain-following building foundations', () => {
     expect(ray.intersectObject(mesh)).toHaveLength(1);
     geometry.dispose();
     material.dispose();
+  });
+
+  it('keeps a level top to two triangles across terrain cells while retaining the sloped underside', () => {
+    const footprint = { outer: [{ x: 0, z: 0 }, { x: 20, z: 0 }, { x: 20, z: 20 }, { x: 0, z: 20 }], holes: [] };
+    const geometry = terrainSlabGeometry(footprint, {
+      origin: { x: 0, z: 0 }, step: 2, height: (x, z) => 100 + x * 0.1 + z * 0.05
+    });
+    const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
+    let topVertices = 0;
+    for (let i = 0; i < positions.count; i++) if (normals.getY(i) > 0.99) topVertices++;
+    expect(topVertices).toBe(6);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    const ray = new THREE.Raycaster(new THREE.Vector3(5, 0, 7), new THREE.Vector3(0, 1, 0));
+    expect(ray.intersectObject(mesh)[0].point.y).toBeCloseTo(100.85, 4);
+    geometry.dispose();
+    mesh.material.dispose();
   });
 
   it('orients exterior and courtyard faces outward regardless of ring winding', () => {

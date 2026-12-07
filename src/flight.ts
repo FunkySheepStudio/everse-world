@@ -11,3 +11,16 @@ export function flightDelta(keys: ReadonlySet<string>, yaw: number, dt: number):
     z: (-forward * Math.cos(yaw) - sideways * Math.sin(yaw)) * speed
   };
 }
+
+export function flightPathClear(
+  from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number },
+  canOccupy: (x: number, y: number, z: number) => boolean
+): boolean {
+  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) / 0.4));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    if (!canOccupy(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t,
+      from.z + (to.z - from.z) * t)) return false;
+  }
+  return true;
+}

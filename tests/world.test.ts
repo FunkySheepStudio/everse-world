@@ -30,6 +30,28 @@ function osmResponse(data: unknown): Response {
 }
 
 describe('streaming world', () => {
+  it('keeps the mirror world flight-only and permits landing again near the ground', async () => {
+    vi.useFakeTimers();
+    mockElevation();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('overpass')
+      ? osmResponse({ elements: [] }) : { ok: true, blob: async () => new Blob() }));
+    const scene = new THREE.Scene(), world = new World(scene, () => {}, ['https://overpass-api.de/api/interpreter']);
+    world.update(0, 0);
+    await vi.advanceTimersByTimeAsync(5000);
+    const ground = world.ground(0, 0)!;
+    expect(scene.getObjectByName('mirror-world')).toBeDefined();
+    expect(scene.getObjectByName('mirror-towers')).toBeUndefined();
+    expect(world.isMirrorFlight(0, 0, ground + 500)).toBe(true);
+    expect(world.landing(0, 0, ground + 500)).toBeUndefined();
+    expect(world.isMirrorFlight(0, 0, ground + 20)).toBe(false);
+    expect(world.landing(0, 0, ground + 20)?.height).toBeCloseTo(ground);
+    expect(world.canWalk(5 * TILE_SIZE, 0)).toBe(false);
+    world.update(5 * TILE_SIZE, 0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(scene.getObjectByName('mirror-world')).toBeDefined();
+    expect(scene.getObjectByName('mirror-towers')).toBeUndefined();
+  });
+
   it('streams a mapped viewpoint as one nearby decorative landmark', async () => {
     vi.useFakeTimers();
     mockElevation();
@@ -217,7 +239,10 @@ describe('streaming world', () => {
     expect(world.canWalk(0, 0)).toBe(true);
     const inside = toWorld(44.61945, 4.3903);
     expect(world.ground(inside.x, inside.z)).toBeCloseTo(300);
-    expect(world.canWalk(inside.x, inside.z)).toBe(true);
+    expect(world.canWalk(inside.x, inside.z)).toBe(false);
+    expect(world.landing(inside.x, inside.z, 320)).toBeUndefined();
+    expect(world.blocksInterior(inside.x, inside.z, 300.1, 301.8)).toBe(true);
+    expect(world.blocksInterior(inside.x, inside.z, 340, 341.7)).toBe(false);
     expect(world.playerGround(inside.x, inside.z)).toBeCloseTo(300, 1);
     const aim = toWorld(44.61941, 4.3903), edge = toWorld(44.6194, 4.3903);
     scene.updateMatrixWorld(true);
@@ -226,6 +251,11 @@ describe('streaming world', () => {
     expect(hit).toBeDefined();
     expect((hit!.object as THREE.Mesh).material).toMatchObject({ shadowSide: THREE.BackSide });
     const slab = hit!.object as THREE.Mesh, color = slab.geometry.getAttribute('color');
+    const tower = scene.getObjectByName('mirror-towers') as THREE.Mesh;
+    expect(tower).toBeDefined();
+    tower.geometry.computeBoundingBox();
+    expect(tower.geometry.boundingBox!.max.y).toBeCloseTo(820);
+    expect(tower.geometry.boundingBox!.min.y).toBeLessThanOrEqual(640);
     const vertex = hit!.faceIndex! * 3, wallColor = buildingPalette(123456).wall;
     expect(color.getX(vertex)).toBeCloseTo(wallColor.r);
     expect(color.getY(vertex)).toBeCloseTo(wallColor.g);
@@ -241,7 +271,9 @@ describe('streaming world', () => {
     expect(foundMatchingWall).toBe(true);
     expect(world.canWalk(edge.x, edge.z)).toBe(false);
     expect(world.editOsmConstruction(hit!, 'door', inside.x, inside.z)).toBe(true);
-    expect(world.canWalk(edge.x, edge.z)).toBe(true);
+    world.syncMirror();
+    expect(scene.getObjectByName('mirror-towers')).toBe(tower);
+    expect(world.canWalk(edge.x, edge.z)).toBe(false);
     expect(saved).toContain('"way/1"');
     expect(() => world.constructionElevation(inside.x, inside.z)).toThrow('mapped building');
     expect(world.canFly(inside.x, inside.z)).toBe(true);
@@ -264,7 +296,7 @@ describe('streaming world', () => {
     world.update(0, 0);
     await vi.advanceTimersByTimeAsync(1000);
     expect(world.status().text).toContain('Buildings ready');
-    expect(world.canWalk(edge.x, edge.z)).toBe(true);
+    expect(world.canWalk(edge.x, edge.z)).toBe(false);
     expect(osm.group.children.length).toBeGreaterThan(0);
     expect(fetchMock.mock.calls.filter(([url]) => url.includes('overpass')).length).toBeGreaterThanOrEqual(2);
   });
@@ -310,7 +342,8 @@ describe('streaming world', () => {
     expect(fetchMock.mock.calls).toHaveLength(prefetchedCalls);
     expect(world.status().text).toContain('Walking remains available in validated areas');
     expect(world.canWalk(crossed, z)).toBe(true);
-    expect(world.canWalk(origin.x + TILE_SIZE * 1.6, z)).toBe(true);
+    expect(world.canWalk(origin.x + TILE_SIZE * 1.6, z)).toBe(false);
+    expect(world.canWalk(origin.x + TILE_SIZE * 1.4, z)).toBe(true);
     expect(world.canWalk(origin.x + TILE_SIZE * 2 + 1, z)).toBe(false);
     expect(world.canFly(origin.x + TILE_SIZE * 2 + 1, z)).toBe(false);
     const terrainTiles = () => scene.children.filter(group => group.children.some(child =>
@@ -490,7 +523,9 @@ describe('streaming world', () => {
     expect(world.status().text).toContain('Buildings ready');
     expect(world.canWalk(0, 0)).toBe(true);
     const wall = toWorld(44.6189, 4.3903);
-    expect(world.canWalk(wall.x, wall.z)).toBe(true);
+    expect(world.canWalk(wall.x, wall.z)).toBe(false);
+    expect(world.blocksInterior(0, 0, 300.1, 301.8)).toBe(false);
+    expect(world.blocksInterior(wall.x, wall.z, 300.1, 301.8)).toBe(true);
     const mesh = scene.children.find(child => child instanceof THREE.Mesh);
     expect(mesh).toBeDefined();
     scene.updateMatrixWorld(true);

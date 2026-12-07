@@ -4,7 +4,7 @@ import { World, setWorldSurfaceMaterials } from './world';
 import { setGrassMaterial } from './grass';
 import { setNatureMaterials } from './nature';
 import { setGpuSurfaceFactory } from './surface-material';
-import { flightDelta } from './flight';
+import { flightDelta, flightPathClear } from './flight';
 import { DAY_SECONDS, formatTime, Sky, START_TIME, type SkyUniforms } from './atmosphere';
 import { windTime } from './foliage-material';
 import { ConstructionError, Constructions, nearestSide, type ConstructionPlan, type ConstructionTool } from './construction';
@@ -201,7 +201,7 @@ try {
   buildStatus.textContent = `Upper-floor construction disabled: ${error instanceof Error ? error.message : String(error)}`;
 }
 let buildTool: ConstructionTool = 'wall';
-const buildTools: ConstructionTool[] = ['slab', 'wall', 'door', 'window', 'floor', 'stairs'];
+const buildTools: ConstructionTool[] = ['slab', 'wall', 'door', 'window', 'floor'];
 const buildRay = new THREE.Raycaster();
 const preview = new ConstructionPreview(scene);
 let nextPreview = 0;
@@ -247,14 +247,14 @@ function toggleShadows(): void {
 }
 function toggleFlight(keepKeys = false): void {
   if (flying) {
-    if (!world.canWalk(camera.position.x, camera.position.z) || constructions?.collides(camera.position.x, camera.position.z)) {
-      mode.textContent = 'Cannot land here. Move above clear, validated ground.';
+    const landing = world.landing(camera.position.x, camera.position.z, camera.position.y);
+    if (!landing || constructions?.collides(camera.position.x, camera.position.z)) {
+      mode.textContent = 'Cannot land here. Descend toward clear, validated ground.';
       return;
     }
     flying = false;
-    const terrain = world.playerGround(camera.position.x, camera.position.z);
     const slab = constructions?.floor(camera.position.x, camera.position.z);
-    if (terrain !== undefined) camera.position.y = Math.max(terrain, slab ?? terrain) + 1.7;
+    camera.position.y = Math.max(landing.height, slab ?? landing.height) + 1.7;
     mode.textContent = 'Walk mode · F to fly';
   } else {
     const ground = world.ground(camera.position.x, camera.position.z);
@@ -333,6 +333,9 @@ document.addEventListener('mousemove', event => {
   look(dx, dy);
 });
 function constructionPlan(): ConstructionPlan {
+  if (flying && world.isMirrorFlight(camera.position.x, camera.position.z, camera.position.y)) {
+    throw new ConstructionError('Construction is unavailable in the mirror world.');
+  }
   if (!constructions) throw new ConstructionError('Construction storage is unavailable.');
   camera.updateMatrixWorld(true);
   buildRay.setFromCamera(new THREE.Vector2(0, 0), camera);
@@ -341,12 +344,12 @@ function constructionPlan(): ConstructionPlan {
   const selected = constructions.intersect(buildRay);
   const upper = upperFloors?.intersect(buildRay);
   if (upper && (!target || upper.distance < target.distance) && (!selected || upper.distance < selected.distance)) {
-    if (buildTool === 'slab') throw new ConstructionError('Select a wall, floor or stairs for an upper level.');
+    if (buildTool === 'slab') throw new ConstructionError('Select a wall or floor for an upper level.');
     return upperFloors!.plan(upper.source, upper.level, buildTool, upper.point,
       { x: camera.position.x, z: camera.position.z, foot: camera.position.y - 1.7 }, upper.edge);
   }
   if (selected && (!target || selected.distance < target.distance)) {
-    if (buildTool === 'floor' || buildTool === 'stairs') {
+    if (buildTool === 'floor') {
       if (!upperFloors) throw new ConstructionError('Upper-floor storage is unavailable.');
       const source = constructions.floorSource(selected.building);
       if (!source) throw new Error('Construction selection is out of sync');
@@ -356,7 +359,7 @@ function constructionPlan(): ConstructionPlan {
     return constructions.planEdit(selected.building, nearestSide(selected.building, selected.point.x, selected.point.z),
       buildTool, camera.position.x, camera.position.z);
   }
-  if (buildTool === 'floor' || buildTool === 'stairs') {
+  if (buildTool === 'floor') {
     if (!upperFloors) throw new ConstructionError('Upper-floor storage is unavailable.');
     const source = target && world.floorSourceFromHit(target);
     if (!source || !target) throw new ConstructionError('Aim at a building slab or upper floor.');
@@ -391,7 +394,7 @@ renderer.domElement.addEventListener('click', event => {
   buildAtReticle();
 });
 window.addEventListener('keydown', event => {
-  if (controls !== 'inactive' && !event.repeat && /^Digit[1-6]$/.test(event.code)) {
+  if (controls !== 'inactive' && !event.repeat && /^Digit[1-5]$/.test(event.code)) {
     selectTool(Number(event.code.slice(-1)) - 1);
     event.preventDefault();
     return;
@@ -443,7 +446,9 @@ function animate(): void {
     clockLabel.dataset.time = label;
     clockLabel.textContent = `Time ${label} · T to skip an hour`;
   }
-  sky.update(timeOfDay, camera, clock.elapsedTime, world.inCave() ? undefined : world.landcoverAt(camera.position.x, camera.position.z));
+  const mirrorFlight = flying && world.isMirrorFlight(camera.position.x, camera.position.z, camera.position.y);
+  sky.update(timeOfDay, camera, clock.elapsedTime,
+    world.inCave() || mirrorFlight ? undefined : world.landcoverAt(camera.position.x, camera.position.z), mirrorFlight);
   windTime.value = clock.elapsedTime;
   if (benchmark?.running) benchmark.mark('sky', performance.now());
   constructions?.sync(camera.position.x, camera.position.z, (x, z) => world.canFly(x, z));
@@ -457,6 +462,7 @@ function animate(): void {
     { x: camera.position.x, y: camera.position.y, z: camera.position.z });
     if (upperFloors.warning !== previousWarning) refresh();
   }
+  world.syncMirror(constructions?.mirrorBuildings() ?? []);
   if (benchmark?.running) benchmark.mark('upper floors', performance.now());
   const terrainGround = flying ? world.ground(camera.position.x, camera.position.z) : world.playerGround(camera.position.x, camera.position.z);
   const floor = flying ? undefined : constructions?.floor(camera.position.x, camera.position.z);
@@ -490,11 +496,15 @@ function animate(): void {
     if (flying) {
       const delta = flightDelta(keys, camera.rotation.y, dt);
       const x = camera.position.x + delta.x, z = camera.position.z + delta.z;
-      if (world.canFly(x, z)) {
+      const surface = world.ground(x, z);
+      const y = surface === undefined ? camera.position.y : Math.max(surface + 2, camera.position.y + delta.y);
+      if (surface !== undefined && flightPathClear(camera.position, { x, y, z }, (px, py, pz) =>
+        world.canFly(px, pz) && !world.blocksInterior(px, pz, py - 1.7, py + 0.1) &&
+        !constructions?.blocksInterior(px, pz, py - 1.7, py + 0.1) &&
+        !upperFloors?.blocksInterior(px, pz, py - 1.7, py + 0.1))) {
         camera.position.x = x;
         camera.position.z = z;
-        const surface = world.ground(x, z);
-        if (surface !== undefined) camera.position.y = Math.max(surface + 2, camera.position.y + delta.y);
+        camera.position.y = y;
         if (delta.x || delta.z) world.update(x, z);
       }
     } else {

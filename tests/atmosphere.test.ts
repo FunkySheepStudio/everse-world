@@ -111,4 +111,16 @@ describe('day-night cycle', () => {
     expect(sky.state.sunIntensity).toBe(0);
     expect(dome.material).toBe(material);
   });
+
+  it('gradually changes the sky in the mirror world and restores it after leaving', () => {
+    const scene = new THREE.Scene(), sky = new Sky(scene), camera = new THREE.PerspectiveCamera();
+    sky.update(0.5, camera, 0);
+    const original = (scene.fog as THREE.Fog).color.clone();
+    for (let t = 1; t <= 25; t++) sky.update(0.5, camera, t, undefined, true);
+    const altered = (scene.fog as THREE.Fog).color.clone();
+    expect(altered.equals(original)).toBe(false);
+    for (let t = 26; t <= 70; t++) sky.update(0.5, camera, t);
+    expect((scene.fog as THREE.Fog).color.r).toBeCloseTo(original.r, 4);
+    expect((scene.fog as THREE.Fog).color.b).toBeCloseTo(original.b, 4);
+  });
 });

@@ -9,7 +9,7 @@ export type TouchActions = {
   exit: () => void;
 };
 
-export const TOOL_LABELS = ['Slab', 'Wall', 'Door', 'Window', 'Floor', 'Stairs'];
+export const TOOL_LABELS = ['Slab', 'Wall', 'Door', 'Window', 'Floor'];
 const STICK_RADIUS = 52;
 const DEAD_ZONE = 0.28;
 const LOOK_SPEED = 2.2;

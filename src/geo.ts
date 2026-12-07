@@ -46,6 +46,22 @@ export function terrainBreaks(a: Point, b: Point, grid: TerrainAlignment): numbe
   return breaks.sort((a, b) => a - b).filter((value, i, all) => i === 0 || value - all[i - 1] > 1e-8);
 }
 
+export function terrainProfile(a: Point, b: Point, grid: TerrainAlignment): number[] {
+  const points: { t: number; height: number }[] = [];
+  for (const t of terrainBreaks(a, b, grid)) {
+    const height = grid.height(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+    if (!Number.isFinite(height)) throw new Error('Missing terrain elevation under building');
+    points.push({ t, height });
+    while (points.length >= 3) {
+      const [first, middle, last] = points.slice(-3);
+      const expected = first.height + (last.height - first.height) * (middle.t - first.t) / (last.t - first.t);
+      if (Math.abs(middle.height - expected) > 1e-8) break;
+      points.splice(points.length - 2, 1);
+    }
+  }
+  return points.map(point => point.t);
+}
+
 export function geoToTile(lat: number, lon: number): { x: number; y: number } {
   const clamped = Math.max(-85.05112878, Math.min(85.05112878, lat));
   const radians = clamped * Math.PI / 180;

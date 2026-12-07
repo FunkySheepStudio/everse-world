@@ -51,7 +51,6 @@ const source: FloorSource = { id: 'osm:way/1', footprint, min: 0.12, max: 0.12, 
 const floors = new UpperFloors(scene, storage);
 floors.sync(id => id === source.id ? source : undefined);
 floors.plan(source, 0, 'floor', { x: 0, z: 0 }).commit();
-floors.plan(source, 0, 'stairs', { x: 0, z: 0 }).commit();
 for (let i = 0; i < 10; i++) {
   const x = (i % 5 - 2) * 13, z = i < 5 ? -17 : 17;
   scene.add(renderConstruction([x * 100, z * 100, 0, 100 + i, 0x59]));

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { insideRing, terrainBreaks, type Point, type TerrainAlignment } from './geo';
+import { collides, insideRing, terrainProfile, type Point, type TerrainAlignment } from './geo';
 import { BUILDING_RADIUS, DETAIL_RADIUS, DETAIL_RELEASE, SLAB_HEIGHT, WALL_HEIGHT } from './building-geometry';
 import { bake, disposeTree } from './building-bake';
 import { BUILDING_GLASS_COLOR, buildingPalette } from './building-palette';
@@ -186,7 +186,7 @@ function addPanel(group: THREE.Group, edge: Edge, material: THREE.Material, x: n
   const start = x - width / 2, end = x + width / 2;
   const panelStart = start <= -length / 2 + 0.001 ? start - THICKNESS / 2 : start;
   const panelEnd = end >= length / 2 - 0.001 ? end + THICKNESS / 2 : end;
-  const breaks = terrainBreaks(world(panelStart), world(panelEnd), edge.grid);
+  const breaks = terrainProfile(world(panelStart), world(panelEnd), edge.grid);
   const positions: number[] = [];
   for (let i = 1; i < breaks.length; i++) {
     const x0 = panelStart + (panelEnd - panelStart) * breaks[i - 1];
@@ -441,6 +441,21 @@ export class OsmConstructions {
         const top = edge.grid.height(x, z) + SLAB_HEIGHT + WALL_HEIGHT;
         return (footHeight === undefined || footHeight < top - 0.01) && edgeCollides(edge, part, { x, z }, 0.6);
       });
+  }
+
+  blocksInterior(x: number, z: number, foot: number, head: number): boolean {
+    const point = { x, z };
+    const radius = 0.6;
+    for (let cx = Math.floor((x - radius) / CELL); cx <= Math.floor((x + radius) / CELL); cx++) {
+      for (let cz = Math.floor((z - radius) / CELL); cz <= Math.floor((z + radius) / CELL); cz++) {
+        if ((this.cells.get(`${cx},${cz}`) ?? []).some(slab => {
+          if (!collides(point, slab.footprint.outer, radius, slab.footprint.holes)) return false;
+          const base = slab.grid.height(x, z) + SLAB_HEIGHT;
+          return foot < base + WALL_HEIGHT && head > base;
+        })) return true;
+      }
+    }
+    return false;
   }
 
   nearest(slab: Slab, point: Point): Edge {

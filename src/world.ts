@@ -26,8 +26,10 @@ import { SEA_LEVEL, seaSurface, underwater, WADING_DEPTH } from './sea';
 import { activeZone } from './zones';
 import { LandcoverIndex, type LandcoverKind } from './landcover';
 import { renderViewpoints } from './landmarks';
+import { MirrorWorld, MIRROR_FLIGHT_HEIGHT, type MirrorBuilding } from './mirror-world';
 
 type State = 'loading' | 'ready' | 'error';
+export type Landing = { height: number };
 type TileData = {
   tile: Tile;
   group: THREE.Group;
@@ -92,6 +94,7 @@ export class World {
   private tiles = new Map<string, TileData>();
   private buildingIndex?: BuildingIndex;
   private buildingMesh?: THREE.Mesh;
+  private readonly mirror: MirrorWorld;
   private slabRanges: { start: number; end: number; bounds: THREE.Box3; slab: Slab }[] = [];
   private slabsById = new Map<string, { start: number; end: number; bounds: THREE.Box3; slab: Slab }[]>();
   private nearbySources?: { key: string; sources: FloorSource[] };
@@ -139,6 +142,7 @@ export class World {
     private readonly osmConstructions = new OsmConstructions()
   ) {
     this.scene.add(this.osmConstructions.group);
+    this.mirror = new MirrorWorld(scene);
   }
 
   update(x: number, z: number): void {
@@ -432,6 +436,10 @@ export class World {
       this.buildingMesh = merged ? new THREE.Mesh(merged, buildingMaterial) : undefined;
       if (this.buildingMesh) { this.buildingMesh.castShadow = true; this.buildingMesh.receiveShadow = true; }
       if (this.buildingMesh) this.scene.add(this.buildingMesh);
+      this.mirror.setMappedBuildings(slabRanges.map(({ slab, bounds }) => ({
+        id: `osm:${slab.building.id}:${slab.building.footprints.indexOf(slab.footprint)}`,
+        footprint: slab.footprint, base: bounds.max.y
+      })));
       this.slabRanges = slabRanges;
       this.slabsById = new Map();
       for (const range of slabRanges) {
@@ -918,6 +926,18 @@ export class World {
     return height === undefined || !activeZone.maritime ? height : Math.max(height, SEA_LEVEL);
   }
 
+  isMirrorFlight(x: number, z: number, eyeHeight: number): boolean {
+    const ground = this.ground(x, z);
+    return ground !== undefined && eyeHeight >= ground + MIRROR_FLIGHT_HEIGHT;
+  }
+
+  landing(x: number, z: number, eyeHeight: number): Landing | undefined {
+    if (!this.tileCollisionReady(x, z) || this.isMirrorFlight(x, z, eyeHeight)) return undefined;
+    if (!this.canWalkGround(x, z)) return undefined;
+    const terrain = this.ground(x, z), floor = this.osmConstructions.floor(x, z);
+    return terrain === undefined ? undefined : { height: Math.max(terrain, floor ?? terrain) };
+  }
+
   private underwater(x: number, z: number): boolean {
     const height = this.rawHeight(x, z);
     return height !== undefined && underwater(height);
@@ -934,6 +954,10 @@ export class World {
 
   canFly(x: number, z: number): boolean {
     return this.tileCollisionReady(x, z);
+  }
+
+  blocksInterior(x: number, z: number, foot: number, head: number): boolean {
+    return this.osmConstructions.blocksInterior(x, z, foot, head);
   }
 
   constructionTarget(ray: THREE.Raycaster): THREE.Intersection | undefined {
@@ -1014,6 +1038,10 @@ export class World {
     this.osmConstructions.update(this.position.x, this.position.z);
   }
 
+  syncMirror(buildings: MirrorBuilding[] = []): void {
+    this.mirror.setPlayerBuildings(buildings);
+  }
+
   planOsmConstruction(hit: THREE.Intersection, tool: 'slab' | 'wall' | 'door' | 'window', playerX: number, playerZ: number): ConstructionPlan | undefined {
     let edge = this.osmConstructions.edgeFromObject(hit.object);
     if (!edge && hit.object === this.buildingMesh) {
@@ -1056,12 +1084,16 @@ export class World {
   inCave(): boolean { return this.activeCave !== undefined; }
 
   canWalk(x: number, z: number, footHeight?: number): boolean {
+    return this.canWalkGround(x, z, footHeight);
+  }
+
+  private canWalkGround(x: number, z: number, footHeight?: number): boolean {
     if (!this.tileCollisionReady(x, z) || this.ground(x, z) === undefined) return false;
     if (activeZone.maritime && (this.rawHeight(x, z) ?? 0) < SEA_LEVEL - WADING_DEPTH) return false;
     if ([...this.tiles.values()].some(tile => tile.cave && this.insideBounds(x, z,
       { minX: tile.cave.x, maxX: tile.cave.x + tile.cave.step, minZ: tile.cave.z, maxZ: tile.cave.z + tile.cave.step }))) return false;
     if (!this.buildingIndex) throw new Error('Missing building collision index');
-    return !this.osmConstructions.collides(x, z, footHeight);
+    return !this.buildingIndex.collides({ x, z }, 0.6) && !this.osmConstructions.collides(x, z, footHeight);
   }
 
   playerGround(x: number, z: number): number | undefined {

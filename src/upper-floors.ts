@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDING_RADIUS, DETAIL_RADIUS, DETAIL_RELEASE, FLOOR_SPACING, SLAB_HEIGHT, WALL_HEIGHT, footprintShape } from './building-geometry';
 import { ConstructionError, type ConstructionPlan, type WallTool } from './construction';
-import { insideRing, intersectTriangle, type Point } from './geo';
+import { collides, insideRing, intersectTriangle, type Point } from './geo';
 import { edgeCollides, edgeDistance, edgeKey, proceduralWallParts, renderEdge, SHARED_WALL, sharedFraction, type Edge } from './osm-construction';
 import { bake, bakedStone, disposeTree } from './building-bake';
 import { buildingPalette } from './building-palette';
@@ -17,7 +17,7 @@ type Site = [string, number, number, number, number, number, Wall[], boolean];
 type Focus = Point & { y?: number };
 type Active = {
   site: Site; source: FloorSource; group: THREE.Group; detailed: boolean; reach: string;
-  waiting: boolean; layout: number; edges: Map<number, Edge[]>;
+  waiting: boolean; layout: number; edges: Map<number, Edge[]>; ceiling: number;
 };
 const STORAGE_KEY = zoneStorageKey('everse.upper-floors.v1');
 const RISE = FLOOR_SPACING;
@@ -25,10 +25,6 @@ const MAX_LEVELS = 6;
 const GENERATION_BUDGET = 3;
 const HALF_WIDTH = 1.6;
 const HALF_LENGTH = 2.2;
-const LANE = 0.8;
-const STAIR_WIDTH = 1.25;
-const STEPS = 18;
-const STEP_THICKNESS = 0.1;
 const bounds = new WeakMap<Footprint, { minX: number; maxX: number; minZ: number; maxZ: number }>();
 
 function footprintBounds(footprint: Footprint) {
@@ -85,15 +81,7 @@ function shaftFits(footprint: Footprint, x: number, z: number): boolean {
 }
 
 function floorGeometry(source: FloorSource, site: Site, level: number): THREE.BufferGeometry {
-  const x = site[1] / 100, z = site[2] / 100;
   const shape = footprintShape(source.footprint);
-  const hole = new THREE.Path();
-  hole.moveTo(x - HALF_WIDTH, -(z - HALF_LENGTH));
-  hole.lineTo(x + HALF_WIDTH, -(z - HALF_LENGTH));
-  hole.lineTo(x + HALF_WIDTH, -(z + HALF_LENGTH));
-  hole.lineTo(x - HALF_WIDTH, -(z + HALF_LENGTH));
-  hole.closePath();
-  shape.holes.push(hole);
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: SLAB_HEIGHT, bevelEnabled: false });
   geometry.rotateX(-Math.PI / 2);
   geometry.translate(0, site[3] / 100 + level * RISE - SLAB_HEIGHT, 0);
@@ -104,43 +92,6 @@ function renderFloor(source: FloorSource, site: Site, level: number, mat: THREE.
   const group = new THREE.Group();
   group.userData.upper = { key: siteKey(site), level };
   const mesh = new THREE.Mesh(floorGeometry(source, site, level), mat);
-  mesh.castShadow = !mat.transparent;
-  mesh.receiveShadow = !mat.transparent;
-  group.add(mesh);
-  return group;
-}
-
-function renderFloorPreview(source: FloorSource, site: Site, level: number, mat: THREE.Material): THREE.Group {
-  const group = renderFloor(source, site, level, mat);
-  const x = site[1] / 100, z = site[2] / 100, y = site[3] / 100 + (level - 1) * RISE + 0.03;
-  for (const [px, pz, width, depth] of [
-    [x, z - HALF_LENGTH, HALF_WIDTH * 2, 0.08], [x, z + HALF_LENGTH, HALF_WIDTH * 2, 0.08],
-    [x - HALF_WIDTH, z, 0.08, HALF_LENGTH * 2], [x + HALF_WIDTH, z, 0.08, HALF_LENGTH * 2]
-  ]) {
-    const marker = new THREE.Mesh(new THREE.BoxGeometry(width, 0.03, depth), mat);
-    marker.position.set(px, y, pz);
-    group.add(marker);
-  }
-  return group;
-}
-
-function renderStairs(site: Site, level: number, mat: THREE.Material): THREE.Group {
-  const group = new THREE.Group();
-  group.userData.upper = { key: siteKey(site), level };
-  group.userData.stairs = true;
-  const x = site[1] / 100 + (level % 2 ? -LANE : LANE), z = site[2] / 100;
-  const base = site[3] / 100 + (level - 1) * RISE;
-  const run = HALF_LENGTH * 2;
-  const steps: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < STEPS; i++) {
-    const height = RISE * (i + 1) / STEPS;
-    const along = -HALF_LENGTH + (i + 0.5) * run / STEPS;
-    const step = new THREE.BoxGeometry(STAIR_WIDTH, STEP_THICKNESS, run / STEPS + 0.002);
-    step.translate(x, base + height - STEP_THICKNESS / 2, z + (level % 2 ? along : -along));
-    steps.push(step);
-  }
-  const mesh = new THREE.Mesh(mergeGeometries(steps, false)!, mat);
-  steps.forEach(step => step.dispose());
   mesh.castShadow = !mat.transparent;
   mesh.receiveShadow = !mat.transparent;
   group.add(mesh);
@@ -483,7 +434,7 @@ export class UpperFloors {
         continue;
       }
       if (Math.abs(source.max - site[3] / 100) > 0.6 ||
-          (site[4] > 0 && !shaftFits(source.footprint, site[1] / 100, site[2] / 100))) {
+          !inside({ x: site[1] / 100, z: site[2] / 100 }, source.footprint)) {
         warning = 'A saved upper floor no longer fits its source building; its data was retained.';
         continue;
       }
@@ -499,15 +450,8 @@ export class UpperFloors {
         const floorMaterial = createSurfaceMaterial({
           color: buildingPalette(source.seed, 0, source.appearance).wall, side: THREE.DoubleSide, shadowSide: THREE.BackSide
         }, 'stone');
-        let stairsMaterial: THREE.Material | undefined;
         for (let level = 1; level <= site[4]; level++) {
           group.add(renderFloor(source, site, level, floorMaterial));
-          if (site[5] & (1 << (level - 1))) {
-            stairsMaterial ??= createSurfaceMaterial({
-              color: buildingPalette(source.seed, 0, source.appearance).floor, side: THREE.DoubleSide, shadowSide: THREE.BackSide
-            }, 'wood');
-            group.add(renderStairs(site, level, stairsMaterial));
-          }
           const edges = levelEdges(source, site, level);
           for (const [, key, part] of site[6].filter(wall => wall[0] === level)) {
             if (hidden.has(`${level}:${key}`)) continue;
@@ -537,7 +481,8 @@ export class UpperFloors {
         }
       }
       this.scene.add(group);
-      this.active.set(key, { site, source, group, detailed, reach, waiting, layout: this.layout, edges: new Map() });
+      const ceiling = Math.max(source.max + WALL_HEIGHT, new THREE.Box3().setFromObject(group).max.y);
+      this.active.set(key, { site, source, group, detailed, reach, waiting, layout: this.layout, edges: new Map(), ceiling });
     }
     for (const key of this.active.keys()) if (!wanted.has(key)) this.remove(key);
     this.warning = warning;
@@ -574,19 +519,20 @@ export class UpperFloors {
 
   plan(source: FloorSource, level: number, tool: 'floor' | 'stairs' | WallTool, point: Point,
     player?: { x: number; z: number; foot: number }, selectedEdge?: string): ConstructionPlan {
+    if (tool === 'stairs') throw new ConstructionError('Interior stairs are temporarily unavailable.');
     let site = this.siteFor(source);
     if (!site) {
       if (tool !== 'floor' || level !== 0) throw new ConstructionError('Build an upper floor first.');
       if (source.max - source.min > 0.6) throw new ConstructionError('The ground floor is too uneven for an upper floor.');
       const x = source.id.startsWith('player:') ? Number(source.id.slice(7).split(',')[0]) / 100 : Math.round(point.x * 2) / 2;
       const z = source.id.startsWith('player:') ? Number(source.id.slice(7).split(',')[1]) / 100 : Math.round(point.z * 2) / 2;
-      if (!shaftFits(source.footprint, x, z)) throw new ConstructionError('Aim inside a clear area at least 3.8 by 5 m for the stairwell.');
+      if (!inside({ x, z }, source.footprint)) throw new ConstructionError('Aim inside the building footprint.');
       site = [source.id, Math.round(x * 100), Math.round(z * 100), Math.round(source.max * 100), 0, 0, [], false];
     }
-    if (Math.abs(source.max - site[3] / 100) > 0.6 || !shaftFits(source.footprint, site[1] / 100, site[2] / 100)) {
+    if (Math.abs(source.max - site[3] / 100) > 0.6 || !inside({ x: site[1] / 100, z: site[2] / 100 }, source.footprint)) {
       throw new ConstructionError('This upper floor no longer fits its source building.');
     }
-    if (tool !== 'floor' && tool !== 'stairs') {
+    if (tool !== 'floor') {
       if (level < 1 || level > site[4]) throw new ConstructionError('Aim at an upper floor.');
       const edges = levelEdges(source, site, level);
       const edge = selectedEdge ? edges.find(candidate => candidate.key === selectedEdge) : edges.reduce<Edge | undefined>(
@@ -619,42 +565,31 @@ export class UpperFloors {
       const next: Site = [...site]; next[4]++;
       return {
         key: `upper:${siteKey(next)}:${next[4]}:${source.version}`,
-        render: mat => renderFloorPreview(source, next, next[4], mat),
+        render: mat => renderFloor(source, next, next[4], mat),
         commit: () => this.save(next)
       };
     }
-    const target = level === 0 ? 1 : level;
-    if (target > site[4]) throw new ConstructionError('Build the upper floor before its stairs.');
-    if (site[5] & (1 << (target - 1))) throw new ConstructionError('This floor already has stairs.');
-    const next: Site = [...site]; next[5] |= 1 << (target - 1);
-    return {
-      key: `stairs:${siteKey(next)}:${target}:${source.version}`,
-      render: mat => renderStairs(next, target, mat),
-      commit: () => this.save(next)
-    };
+    throw new ConstructionError('Unknown upper-floor tool.');
   }
 
   walkHeight(x: number, z: number, current: number, ground: number): number | undefined {
-    const stairs: number[] = [], floors: number[] = [];
+    const floors: number[] = [];
     for (const { site, source } of this.active.values()) {
       if (distanceTo(source.footprint, { x, z }) > 0 || !inside({ x, z }, source.footprint)) continue;
-      const dx = x - site[1] / 100, dz = z - site[2] / 100, base = site[3] / 100;
-      const inShaft = Math.abs(dx) < HALF_WIDTH && Math.abs(dz) < HALF_LENGTH;
-      if (!inShaft) for (let level = 1; level <= site[4]; level++) floors.push(base + level * RISE);
-      for (let level = 1; level <= site[4]; level++) {
-        if (!(site[5] & (1 << (level - 1))) || Math.abs(dx - (level % 2 ? -LANE : LANE)) > STAIR_WIDTH / 2 || Math.abs(dz) > HALF_LENGTH) continue;
-        const t = (level % 2 ? dz + HALF_LENGTH : HALF_LENGTH - dz) / (HALF_LENGTH * 2);
-        const step = Math.min(STEPS - 1, Math.floor(t * STEPS));
-        stairs.push(base + (level - 1 + (step + 1) / STEPS) * RISE);
-      }
+      const base = site[3] / 100;
+      for (let level = 1; level <= site[4]; level++) floors.push(base + level * RISE);
     }
-    const reachable = stairs.filter(height => Math.abs(height - current) <= 0.55).sort((a, b) => Math.abs(a - current) - Math.abs(b - current));
-    if (reachable.length) return reachable[0];
     const supported = [ground, ...floors].filter(height => Math.abs(height - current) <= 0.55)
       .sort((a, b) => Math.abs(a - current) - Math.abs(b - current));
     if (supported.length) return supported[0];
     if (Math.abs(current - ground) <= 1) return ground;
     return undefined;
+  }
+
+  blocksInterior(x: number, z: number, foot: number, head: number): boolean {
+    const point = { x, z };
+    return [...this.active.values()].some(({ source, ceiling }) =>
+      foot < ceiling && head > source.min && collides(point, source.footprint.outer, 0.6, source.footprint.holes));
   }
 
   collides(x: number, z: number, foot: number): boolean {
